@@ -1,0 +1,43 @@
+"""Настройки агрегатора и список стартовых RSS-источников."""
+
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent
+DEFAULT_DB = BASE_DIR / "news.db"
+
+# URL проверены 2026-12-25: оба отвечают HTTP 200 и отдают корректный RSS 2.0.
+# OpenNET.ru сам ссылается на opennews_all_utf.rss как на общую ленту новостей.
+SOURCES = [
+    {
+        "name": "OpenNET.ru",
+        "rss_url": "https://www.opennet.ru/opennews/opennews_all_utf.rss",
+        "site_url": "https://www.opennet.ru/",
+    },
+    {
+        "name": "Kod.ru",
+        "rss_url": "https://kod.ru/rss/",
+        "site_url": "https://kod.ru/",
+    },
+]
+
+USER_AGENT = (
+    "NewsAggregator/1.0 (Debian 12; Python 3; "
+    "+https://example.invalid/news-aggregator)"
+)
+HTTP_TIMEOUT = 20.0
+ITEMS_PER_FEED = 10
+MIN_DOMAIN_INTERVAL = 1.0
+
+# Кэш robots.txt в SQLite: 48 часов по умолчанию.
+ROBOTS_CACHE_TTL = 48 * 60 * 60
+# Две повторные попытки после первой (всего до 3 запросов) с паузой 4 секунды.
+ROBOTS_FETCH_RETRIES = 2
+ROBOTS_RETRY_DELAY = 4.0
+ROBOTS_MAX_BYTES = 512 * 1024
+
+# Локальный веб-интерфейс.
+WEB_HOST = "127.0.0.1"
+# 8765, чтобы не конфликтовать с llama.cpp (8080) и другими локальными сервисами.
+WEB_PORT = 8765
+WEB_FEED_LIMIT = 100
+WEB_FETCH_TIMEOUT = 300.0

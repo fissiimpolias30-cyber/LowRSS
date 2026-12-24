@@ -1,0 +1,229 @@
+"""Схема SQLite и общие операции с базой news.db."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Iterable, Mapping
+
+from config import DEFAULT_DB, SOURCES
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS sources (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    name     TEXT NOT NULL,
+    rss_url  TEXT NOT NULL,
+    site_url TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sources_rss_url
+    ON sources (rss_url);
+
+CREATE TABLE IF NOT EXISTS articles (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id        INTEGER NOT NULL REFERENCES sources (id) ON DELETE CASCADE,
+    guid             TEXT NOT NULL,
+    url              TEXT NOT NULL,
+    title            TEXT NOT NULL,
+    summary          TEXT,
+    published_at     TEXT,
+    fetched_at       TEXT NOT NULL,
+    content_text     TEXT,
+    image_urls_json  TEXT NOT NULL DEFAULT '[]',
+    comments_count   INTEGER,
+    reactions_json   TEXT NOT NULL DEFAULT '{}'
+);
+
+-- Основной ключ дедупликации: (source_id, guid).
+CREATE UNIQUE INDEX IF NOT EXISTS ux_articles_source_guid
+    ON articles (source_id, guid);
+
+-- Fallback-дедупликация по URL (URL считается уникальным между источниками).
+CREATE UNIQUE INDEX IF NOT EXISTS ux_articles_url
+    ON articles (url);
+
+CREATE INDEX IF NOT EXISTS ix_articles_published_at
+    ON articles (published_at DESC);
+
+CREATE TABLE IF NOT EXISTS robots_cache (
+    robots_url  TEXT PRIMARY KEY,
+    content     TEXT NOT NULL,
+    fetched_at  TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS fetch_log (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at          TEXT NOT NULL,
+    source              TEXT NOT NULL,
+    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss')),
+    error               TEXT NOT NULL,
+    used_fallback_cache INTEGER NOT NULL DEFAULT 0
+                            CHECK (used_fallback_cache IN (0, 1))
+);
+
+CREATE INDEX IF NOT EXISTS ix_fetch_log_created_at
+    ON fetch_log (created_at DESC);
+"""
+
+
+def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
+    # timeout/busy_timeout нужны, чтобы веб-интерфейс мог читать БД во время fetch.
+    conn = sqlite3.connect(str(db_path), timeout=10.0)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
+def init_db(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)
+    conn.commit()
+
+
+def seed_sources(
+    conn: sqlite3.Connection,
+    sources: Iterable[Mapping[str, str]] = SOURCES,
+) -> None:
+    """Добавляет стартовые источники, не меняя уже существующие записи."""
+    with conn:
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO sources (name, rss_url, site_url)
+            VALUES (:name, :rss_url, :site_url)
+            """,
+            list(sources),
+        )
+
+
+def get_sources(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    return conn.execute(
+        "SELECT id, name, rss_url, site_url FROM sources ORDER BY id"
+    ).fetchall()
+
+
+def article_exists(
+    conn: sqlite3.Connection, source_id: int, guid: str, url: str
+) -> bool:
+    row = conn.execute(
+        """
+        SELECT 1
+        FROM articles
+        WHERE (source_id = ? AND guid = ?) OR url = ?
+        LIMIT 1
+        """,
+        (source_id, guid, url),
+    ).fetchone()
+    return row is not None
+
+
+def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> bool:
+    """Вставляет статью. False означает, что сработал уникальный индекс."""
+    try:
+        with conn:
+            conn.execute(
+                """
+                INSERT INTO articles (
+                    source_id, guid, url, title, summary, published_at,
+                    fetched_at, content_text, image_urls_json,
+                    comments_count, reactions_json
+                ) VALUES (
+                    :source_id, :guid, :url, :title, :summary, :published_at,
+                    :fetched_at, :content_text, :image_urls_json,
+                    :comments_count, :reactions_json
+                )
+                """,
+                article,
+            )
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def get_robots_cache(
+    conn: sqlite3.Connection, robots_url: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        "SELECT robots_url, content, fetched_at FROM robots_cache WHERE robots_url = ?",
+        (robots_url,),
+    ).fetchone()
+
+
+def save_robots_cache(
+    conn: sqlite3.Connection,
+    robots_url: str,
+    content: str,
+    fetched_at: str,
+) -> None:
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO robots_cache (robots_url, content, fetched_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT (robots_url) DO UPDATE SET
+                content = excluded.content,
+                fetched_at = excluded.fetched_at
+            """,
+            (robots_url, content, fetched_at),
+        )
+
+
+def add_fetch_log(
+    conn: sqlite3.Connection,
+    *,
+    created_at: str,
+    source: str,
+    stage: str,
+    error: str,
+    used_fallback_cache: bool = False,
+) -> int:
+    with conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO fetch_log (
+                created_at, source, stage, error, used_fallback_cache
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (created_at, source, stage, error, int(bool(used_fallback_cache))),
+        )
+    return int(cursor.lastrowid)
+
+
+def get_fetch_log(conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, object]]:
+    rows = conn.execute(
+        """
+        SELECT id, created_at, source, stage, error, used_fallback_cache
+        FROM fetch_log
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def get_articles(
+    conn: sqlite3.Connection, limit: int = 100
+) -> list[dict[str, object]]:
+    rows = conn.execute(
+        """
+        SELECT
+            a.id,
+            a.guid,
+            a.url,
+            a.title,
+            a.summary,
+            a.published_at,
+            a.fetched_at,
+            a.image_urls_json,
+            a.comments_count,
+            a.reactions_json,
+            s.name AS source_name,
+            s.site_url AS source_site_url
+        FROM articles AS a
+        JOIN sources AS s ON s.id = a.source_id
+        ORDER BY a.published_at DESC, a.id DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [dict(row) for row in rows]

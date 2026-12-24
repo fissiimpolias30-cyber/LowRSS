@@ -1,0 +1,23 @@
+# Локальная база данных и временные файлы
+news.db
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Виртуальные окружения
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Секреты и локальные настройки
+.env
+
+# Будущий кэш изображений
+image_cache/
+images_cache/
+.cache/
+cache/
