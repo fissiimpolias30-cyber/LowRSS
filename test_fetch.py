@@ -211,6 +211,35 @@ class FetchSmokeTest(unittest.TestCase):
         cache_row = db.get_robots_cache(self.conn, ROBOTS_URL)
         self.assertIsNotNone(cache_row)
 
+    def test_avg_speed_is_present_in_json_result(self) -> None:
+        entries = [make_entry(1)]
+        routes = {
+            ROBOTS_URL: (200, ROBOTS_ALLOW, {"Content-Type": "text/plain"}),
+            FEED_URL: (
+                200,
+                make_rss(entries),
+                {"Content-Type": "application/rss+xml"},
+            ),
+        }
+        client = FakeClient(routes)
+        ticks = iter([100.0, 102.0])
+        with redirect_stdout(io.StringIO()):
+            stats = run_fetch(
+                self.conn,
+                client=client,
+                clock=lambda: next(ticks),
+                verbose=False,
+            )
+
+        expected_bytes = len(ROBOTS_ALLOW) + len(make_rss(entries))
+        self.assertEqual(stats.bytes_downloaded, expected_bytes)
+        data = stats.to_dict()
+        self.assertEqual(data["duration"], 2.0)
+        self.assertEqual(data["avg_speed_bytes_s"], round(expected_bytes / 2.0, 1))
+        self.assertEqual(
+            data["avg_speed_kib_s"], round(expected_bytes / 2.0 / 1024, 2)
+        )
+
     def test_url_fallback_skips_changed_guid(self) -> None:
         first, _ = self.fetch([make_entry(i) for i in range(1, 11)])
         self.assertEqual(first.new, 10)

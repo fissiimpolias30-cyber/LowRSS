@@ -619,6 +619,8 @@ class RunStats:
     feeds_failed: int = 0
     failures: list[SourceFailure] = field(default_factory=list)
     fallbacks: list[RobotsFallback] = field(default_factory=list)
+    avg_speed_bytes_s: float = 0.0
+    avg_speed_kib_s: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -629,6 +631,8 @@ class RunStats:
             "bytes_downloaded": self.bytes_downloaded,
             "requests": self.requests,
             "duration": round(self.duration, 3),
+            "avg_speed_bytes_s": round(self.avg_speed_bytes_s, 1),
+            "avg_speed_kib_s": round(self.avg_speed_kib_s, 2),
             "feeds_ok": self.feeds_ok,
             "feeds_failed": self.feeds_failed,
             "failures": [asdict(failure) for failure in self.failures],
@@ -802,13 +806,17 @@ def run_fetch(
             client.close()
 
     stats.duration = clock() - started
+    if stats.duration > 0:
+        stats.avg_speed_bytes_s = stats.bytes_downloaded / stats.duration
+        stats.avg_speed_kib_s = stats.avg_speed_bytes_s / 1024
     if verbose:
         print(
             f"Итого: получено {stats.received}, новых {stats.new}, "
             f"пропущено {stats.skipped}, скачано "
             f"{_format_int(stats.bytes_downloaded)} байт "
             f"({stats.bytes_downloaded / 1024:.1f} КиБ), "
-            f"HTTP-запросов {stats.requests}, время {stats.duration:.2f} с"
+            f"HTTP-запросов {stats.requests}, время {stats.duration:.2f} с, "
+            f"средняя скорость {stats.avg_speed_kib_s:.1f} КиБ/с"
         )
         if stats.fallbacks:
             print(f"Использован старый кэш robots.txt: {len(stats.fallbacks)}")

@@ -9,13 +9,61 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 import db
-from web import create_server, describe_last_result
+from fetch import HttpResponse
+from web import (
+    NetStatMonitor,
+    create_server,
+    describe_last_result,
+    parse_proc_net_dev,
+)
 
 SOURCE_URL = "https://example.test/"
+FIXTURES = Path(__file__).resolve().parent / "tests" / "fixtures"
+
+PROC_NET_DEV_HEADER = (
+    "Inter-|   Receive                                                |  Transmit\n"
+    " face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n"
+)
+PROC_NET_DEV_SAMPLE_1 = PROC_NET_DEV_HEADER + (
+    "    lo: 999999 1 0 0 0 0 0 0 999999 1 0 0 0 0 0 0\n"
+    "  eth0: 1000 1 0 0 0 0 0 0 2000 1 0 0 0 0 0 0\n"
+    " wlan0: 500 1 0 0 0 0 0 0 700 1 0 0 0 0 0 0\n"
+)
+PROC_NET_DEV_SAMPLE_2 = PROC_NET_DEV_HEADER + (
+    "    lo: 999999 1 0 0 0 0 0 0 999999 1 0 0 0 0 0 0\n"
+    "  eth0: 3048 1 0 0 0 0 0 0 4048 1 0 0 0 0 0 0\n"
+    " wlan0: 500 1 0 0 0 0 0 0 700 1 0 0 0 0 0 0\n"
+)
+
+
+class FakeArticleClient:
+    """Подменяет HTTP-клиент для загрузки HTML статей в тестах."""
+
+    def __init__(
+        self,
+        routes: dict[str, tuple[int, bytes, dict[str, str]] | Exception],
+        calls: list[str],
+    ) -> None:
+        self.routes = routes
+        self.calls = calls
+
+    def get(self, url: str) -> HttpResponse:
+        self.calls.append(url)
+        route = self.routes.get(url)
+        if route is None:
+            return HttpResponse(url, 404, b"", {})
+        if isinstance(route, Exception):
+            raise route
+        status, body, headers = route
+        return HttpResponse(url, status, body, headers)
+
+    def close(self) -> None:
+        pass
 
 
 class WebSmokeTest(unittest.TestCase):
@@ -117,12 +165,29 @@ class WebSmokeTest(unittest.TestCase):
             }
 
         self.fake_runner = fake_runner
+        self.netstat_proc = Path(self.tmp.name) / "proc_net_dev"
+        self.netstat_proc.write_text(PROC_NET_DEV_SAMPLE_1, encoding="utf-8")
+        self.netstat_now = 100.0
+        self.netstat = NetStatMonitor(
+            self.netstat_proc,
+            "auto",
+            clock=lambda: self.netstat_now,
+        )
+        self.article_routes: dict[
+            str, tuple[int, bytes, dict[str, str]] | Exception
+        ] = {}
+        self.article_calls: list[str] = []
         self.server = create_server(
             "127.0.0.1",
             0,
             self.db_path,
             runner=fake_runner,
             quiet=True,
+            netstat=self.netstat,
+            article_client_factory=lambda: FakeArticleClient(
+                self.article_routes, self.article_calls
+            ),
+            article_sleep=lambda _delay: None,
         )
         self.port = self.server.server_port
         self.server_thread = threading.Thread(
@@ -194,6 +259,155 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(headers["content-type"].startswith("application/json"))
         self.assertEqual(json.loads(body.decode("utf-8")), {"status": "ok"})
+
+    def test_parse_proc_net_dev_sums_interfaces_except_lo(self) -> None:
+        parsed = parse_proc_net_dev(PROC_NET_DEV_SAMPLE_1, "auto")
+
+        self.assertEqual(parsed["rx_bytes"], 1500)
+        self.assertEqual(parsed["tx_bytes"], 2700)
+        self.assertEqual(sorted(parsed["interfaces"]), ["eth0", "wlan0"])
+
+    def test_api_netstat_returns_200_and_speed(self) -> None:
+        status, first = self.get_json("/api/netstat")
+        self.assertEqual(status, 200)
+        self.assertEqual(first["rx_bytes"], 1500)
+        self.assertEqual(first["tx_bytes"], 2700)
+        self.assertIn("rx_bps", first)
+        self.assertIn("tx_bps", first)
+        self.assertIn("rx_kib_s", first)
+        self.assertIn("tx_kib_s", first)
+
+        self.netstat_proc.write_text(PROC_NET_DEV_SAMPLE_2, encoding="utf-8")
+        self.netstat_now += 2.0
+        status, second = self.get_json("/api/netstat")
+        self.assertEqual(status, 200)
+        self.assertEqual(second["rx_bps"], 1024.0)
+        self.assertEqual(second["tx_bps"], 1024.0)
+        self.assertEqual(second["rx_kib_s"], 1.0)
+        self.assertEqual(second["tx_kib_s"], 1.0)
+
+    def _insert_opennet_article(self) -> int:
+        html = (FIXTURES / "opennet_article.html").read_bytes()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+        self.article_routes[article_url] = (
+            200,
+            html,
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+        conn = db.connect(self.db_path)
+        try:
+            db.save_robots_cache(
+                conn,
+                "https://www.opennet.ru/robots.txt",
+                "User-agent: *\nAllow: /\n",
+                datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            )
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": 1,
+                        "guid": "opennet-test-article",
+                        "url": article_url,
+                        "title": "Статья OpenNET для теста",
+                        "summary": "Краткий анонс.",
+                        "published_at": "2026-12-23T10:12:00+00:00",
+                        "fetched_at": "2026-12-25T00:00:00+00:00",
+                        "content_text": None,
+                        "image_urls_json": "[]",
+                        "comments_count": None,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            article_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'opennet-test-article'"
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+        return article_id
+
+    def test_article_page_fetches_once_caches_and_loads_comments(self) -> None:
+        article_id = self._insert_opennet_article()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+
+        status, headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"))
+        text = body.decode("utf-8")
+        self.assertIn("Статья OpenNET для теста", text)
+        self.assertIn("Проект VioletOS развивает открытую мобильную платформу", text)
+        self.assertIn("Место для изображения 1", text)
+        self.assertIn("Место для изображения 2", text)
+        self.assertIn("Оригинал ↗", text)
+        self.assertIn(f'href="{article_url}"', text)
+        self.assertIn("Загрузить комментарии", text)
+        self.assertNotIn("<img", text.lower())
+        self.assertEqual(self.article_calls, [article_url])
+
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        assert row is not None
+        self.assertIsNotNone(row["article_fetched_at"])
+        self.assertIsNone(row["comments_fetched_at"])
+        self.assertIn("Проект VioletOS", row["content_text"])
+        self.assertEqual(len(json.loads(row["image_urls_json"])), 2)
+        self.assertEqual(row["comments_count"], 3)
+        self.assertEqual(
+            json.loads(row["reactions_json"]),
+            {"plus": 16, "minus": 8, "score": 8},
+        )
+
+        # Повторное открытие не скачивает HTML заново.
+        status, _headers, _body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.article_calls, [article_url])
+
+        # Комментарии догружаются по POST и кэшируются.
+        status, _headers, body = self.request(
+            "POST", f"/api/article/{article_id}/comments"
+        )
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["cached"])
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(payload["comments"][0]["author"], "ilnarildarovuch")
+        self.assertEqual(
+            payload["comments"][0]["rating"],
+            {"plus": 28, "minus": 4, "score": 24},
+        )
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+        status, _headers, body = self.request(
+            "POST", f"/api/article/{article_id}/comments"
+        )
+        second_payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertTrue(second_payload["cached"])
+        self.assertEqual(second_payload["count"], 3)
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+        # После кэширования страница показывает комментарии без кнопки загрузки.
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn("Этот проект ведь был написан с иронией", text)
+        self.assertNotIn("load-comments-btn", text)
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+    def test_article_and_comments_return_404_for_unknown_id(self) -> None:
+        status, _headers, _body = self.request("GET", "/article/999999")
+        self.assertEqual(status, 404)
+        status, _headers, body = self.request(
+            "POST", "/api/article/999999/comments"
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body.decode("utf-8"))["error"], "not found")
 
     def test_api_articles_returns_sorted_json(self) -> None:
         status, data = self.get_json("/api/articles")

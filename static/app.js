@@ -5,9 +5,34 @@
   const statusLine = document.getElementById("refresh-status");
   const lastResultLine = document.getElementById("last-result");
   const feed = document.getElementById("feed");
+  const netstatLine = document.getElementById("netstat");
 
   let wasRunning = false;
   let pollTimer = null;
+
+  function formatKiB(value) {
+    if (typeof value !== "number" || !isFinite(value) || value < 0) {
+      return null;
+    }
+    return value.toFixed(1);
+  }
+
+  async function pollNetstat() {
+    if (!netstatLine) {
+      return;
+    }
+    try {
+      const data = await getJson("/api/netstat");
+      const rx = formatKiB(data && data.rx_kib_s);
+      const tx = formatKiB(data && data.tx_kib_s);
+      if (rx === null || tx === null) {
+        throw new Error("некорректный ответ /api/netstat");
+      }
+      netstatLine.textContent = "Сеть: ↓ " + rx + " КБ/с ↑ " + tx + " КБ/с";
+    } catch (error) {
+      netstatLine.textContent = "Сеть: N/A";
+    }
+  }
 
   function lastResultText(result) {
     if (!result) {
@@ -54,6 +79,10 @@
           .join("; ");
     }
 
+    if (typeof result.avg_speed_kib_s === "number") {
+      text += "; средняя скорость: " + result.avg_speed_kib_s.toFixed(1) + " КБ/с";
+    }
+
     return text + ".";
   }
 
@@ -69,8 +98,13 @@
   }
 
   function renderStatus(status) {
+    if (!statusLine || !refreshButton) {
+      return;
+    }
     statusLine.textContent = statusText(status);
-    lastResultLine.textContent = lastResultText(status.last_result);
+    if (lastResultLine) {
+      lastResultLine.textContent = lastResultText(status.last_result);
+    }
     const running = Boolean(status.running);
     refreshButton.disabled = running;
     refreshButton.setAttribute("aria-busy", running ? "true" : "false");
@@ -113,15 +147,22 @@
     meta.appendChild(time);
     meta.appendChild(source);
 
+    const titleRow = makeElement("div", "news-title-row");
     const title = makeElement("h2", "news-title");
     const link = makeElement("a", "", article.title || article.url || "Без заголовка");
-    link.href = safeHttpUrl(article.url);
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
+    link.href = "/article/" + encodeURIComponent(String(article.id));
     title.appendChild(link);
 
+    const original = makeElement("a", "original-link", "Оригинал ↗");
+    original.href = safeHttpUrl(article.url);
+    original.target = "_blank";
+    original.rel = "noopener noreferrer";
+
+    titleRow.appendChild(title);
+    titleRow.appendChild(original);
+
     main.appendChild(meta);
-    main.appendChild(title);
+    main.appendChild(titleRow);
 
     if (article.summary) {
       main.appendChild(makeElement("p", "summary", article.summary));
@@ -152,6 +193,9 @@
   }
 
   function renderArticles(articles) {
+    if (!feed) {
+      return;
+    }
     feed.textContent = "";
     if (!Array.isArray(articles) || articles.length === 0) {
       feed.appendChild(
@@ -189,12 +233,17 @@
   }
 
   async function loadArticles() {
+    if (!feed) {
+      return;
+    }
     try {
       const data = await getJson("/api/articles");
       renderArticles(data.articles);
     } catch (error) {
-      statusLine.textContent =
-        "Статус: не удалось обновить список — " + error.message;
+      if (statusLine) {
+        statusLine.textContent =
+          "Статус: не удалось обновить список — " + error.message;
+      }
     }
   }
 
@@ -207,6 +256,9 @@
 
   async function pollStatus() {
     pollTimer = null;
+    if (!statusLine || !refreshButton) {
+      return;
+    }
     try {
       const status = await getJson("/api/status");
       const justFinished = wasRunning && !status.running;
@@ -231,6 +283,9 @@
   }
 
   async function requestRefresh() {
+    if (!refreshButton || !statusLine) {
+      return;
+    }
     refreshButton.disabled = true;
     statusLine.textContent = "Статус: идёт загрузка…";
 
@@ -261,7 +316,44 @@
     schedulePoll(300);
   }
 
+  function setupCommentsButton() {
+    const button = document.getElementById("load-comments-btn");
+    if (!button) {
+      return;
+    }
+    const errorLine = document.getElementById("comments-error");
+    button.addEventListener("click", async function () {
+      const articleId = button.dataset.articleId;
+      button.disabled = true;
+      button.textContent = "Загрузка…";
+      if (errorLine) {
+        errorLine.textContent = "";
+      }
+      try {
+        await getJson(
+          "/api/article/" + encodeURIComponent(String(articleId)) + "/comments",
+          { method: "POST" }
+        );
+        window.location.reload();
+      } catch (error) {
+        button.disabled = false;
+        button.textContent = "Загрузить комментарии";
+        if (errorLine) {
+          errorLine.textContent = "Не удалось загрузить комментарии: " + error.message;
+        }
+      }
+    });
+  }
+
   async function init() {
+    if (netstatLine) {
+      await pollNetstat();
+      window.setInterval(pollNetstat, 2000);
+    }
+    setupCommentsButton();
+    if (!refreshButton || !statusLine) {
+      return;
+    }
     refreshButton.addEventListener("click", requestRefresh);
     try {
       const status = await getJson("/api/status");

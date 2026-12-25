@@ -2,8 +2,9 @@
 
 Python 3.11 + SQLite. `fetch.py` берёт последние 10 записей из RSS каждого источника
 и сохраняет их в `news.db`. `web.py` отдаёт минимальный локальный веб-интерфейс для
-чтения этой базы. На этапе загрузки скачиваются только `robots.txt` и сами RSS-ленты:
-страницы статей и изображения не запрашиваются.
+чтения этой базы. На этапе загрузки RSS скачиваются только `robots.txt` и сами ленты:
+страница статьи загружается по требованию при открытии `/article/<id>` (один запрос,
+с проверкой `robots.txt`) и кэшируется в БД; изображения не скачиваются.
 
 ## Файлы
 
@@ -13,10 +14,13 @@ db.py                 схема SQLite, статьи, кэш robots.txt, жур
 fetch.py              загрузка RSS, кэш/ретраи robots.txt, статистика, --json
 list.py               вывод последних сохранённых статей в терминал
 web.py                локальный HTTP-сервер и API (только стандартная библиотека)
+adapters/             адаптеры статей и комментариев: opennet.py, kodru.py, generic.py
 static/style.css      локальные стили, без CDN и внешних шрифтов
-static/app.js         локальный JS: кнопка «Обновить», опрос статуса, перерисовка ленты
-test_fetch.py         тесты загрузки, дедупликации, кэша robots.txt и fallback
-test_web.py           тесты /, /health, /api/articles, /api/refresh, /api/status, /api/log
+static/app.js         локальный JS: «Обновить», статус, сеть, лента, комментарии
+tests/fixtures/       сохранённые HTML-страницы OpenNET.ru и Kod.ru для тестов парсеров
+test_fetch.py         тесты загрузки, дедупликации, кэша robots.txt, fallback и скорости
+test_web.py           тесты /, /health, /api/netstat, /article/<id>, комментариев и API
+test_adapters.py      тесты парсеров OpenNET.ru и Kod.ru на фикстурах
 requirements.txt      зафиксированные версии requests и feedparser
 .gitignore            исключает БД, логи, .venv, __pycache__ и будущий кэш картинок
 news.db               создаётся/обновляется запуском fetch.py или web.py
@@ -81,13 +85,28 @@ python3 web.py --host 0.0.0.0 --port 8765
 сервере из `news.db` (поэтому список статей виден и без JavaScript) и содержит:
 
 - статьи сверху вниз по `published_at DESC`;
-- дату/время в UTC, источник, заголовок-ссылку (`target="_blank"`,
+- дату/время в UTC, источник, заголовок ведёт на локальную страницу `/article/<id>`,
+  рядом ссылка «Оригинал ↗» на внешний URL (`target="_blank"`,
   `rel="noopener noreferrer"`), краткий текст, если `summary` не пуст;
 - `Комментарии: N` или `Комментарии: N/A`, если `comments_count IS NULL`, и
-  неактивную кнопку-заглушку «Комментарии»;
+  неактивную кнопку-заглушку «Комментарии» в ленте;
 - зарезервированное место под будущие изображения (текстовый placeholder, тегов
   `<img>` нет);
+- строку сети в шапке `Сеть: ↓ X КБ/с ↑ Y КБ/с` (опрос `/api/netstat` раз в 2 секунды;
+  при ошибке — `Сеть: N/A`, лента продолжает работать);
 - кнопку «Обновить» и панель статуса.
+
+Страница `/article/<id>` при первом открытии скачивает HTML статьи (1 запрос, таймаут,
+User-Agent, проверка `robots.txt` через `RobotsPolicy`), парсит его адаптером по домену
+и сохраняет `content_text`, `image_urls_json`, `comments_count`, `reactions_json` и
+`article_fetched_at`. Повторное открытие берёт данные из БД без сетевого запроса.
+Страница показывает заголовок, дату, текст, плейсхолдеры картинок в порядке следования,
+ссылку «Оригинал ↗» и блок комментариев: при `comments_count IS NULL` — `N/A`, иначе
+кнопку «Загрузить комментарии» (если комментарии ещё не загружены) или уже сохранённый
+список. `POST /api/article/<id>/comments` скачивает HTML, вызывает `parse_comments()`
+адаптера и кэширует `comments_json` / `comments_fetched_at`; повторный POST отвечает
+из кэша. Картинки пока не скачиваются: сохраняются только URL, в разметке — placeholder
+с `data-image-url` для будущей подгрузки по клику.
 
 Кнопка «Обновить» отправляет `POST /api/refresh`. Сервер запускает
 `python3 fetch.py --db <db> --json` в отдельном процессе в фоновом потоке и сразу
@@ -102,9 +121,12 @@ python3 web.py --host 0.0.0.0 --port 8765
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
 | GET | `/health` | Проверка доступности сервера: `200` и `{"status": "ok"}` |
+| GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
+| POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `200` JSON с `comments` |
+| GET | `/api/netstat` | Текущая скорость сети: `rx_bps`, `tx_bps`, `rx_kib_s`, `tx_kib_s` |
 | GET | `/api/articles?limit=N` | JSON со статьями, по умолчанию 100, `limit` от 1 до 500 |
 | POST | `/api/refresh` | Запуск `fetch.py` в фоне: `202` — запущен, `409` — уже идёт |
-| GET | `/api/status` | `{running, started_at, last_result}`; в `last_result` есть `new`, `skipped`, `failures`, `fallbacks` и др. |
+| GET | `/api/status` | `{running, started_at, last_result}`; в `last_result` есть `new`, `skipped`, `failures`, `fallbacks`, `avg_speed_bytes_s`, `avg_speed_kib_s` и др. |
 | GET | `/api/log?limit=N` | Последние записи `fetch_log` (по умолчанию 50) |
 | GET | `/static/style.css`, `/static/app.js` | Локальные статика и скрипт |
 
@@ -134,7 +156,10 @@ CREATE TABLE articles (
     content_text     TEXT,
     image_urls_json  TEXT NOT NULL DEFAULT '[]',
     comments_count   INTEGER,
-    reactions_json   TEXT NOT NULL DEFAULT '{}'
+    reactions_json   TEXT NOT NULL DEFAULT '{}',
+    comments_json    TEXT,
+    article_fetched_at  TEXT,
+    comments_fetched_at TEXT
 );
 
 -- Основная дедупликация.
@@ -177,11 +202,47 @@ URL уникален в пределах всей таблицы, поэтому
 - `url`, `title`, `summary` — из RSS; HTML из `summary`/`description` очищается до текста.
 - `published_at` — UTC в ISO 8601 (`2026-12-24T15:03:38+00:00`).
 - `fetched_at` — UTC-время запуска в ISO 8601.
-- `content_text` — всегда `NULL`: полный текст статьи не скачивается.
-- `image_urls_json` — URL изображений, извлечённые из RSS (`<img>`, `enclosure`,
-  `media:*`), без скачивания самих картинок.
-- `comments_count` — из `slash:comments`, если он есть в RSS, иначе `NULL`.
-- `reactions_json` — `{}`: в проверенных лентах реакции не передаются.
+- `content_text` — `NULL` до первого открытия `/article/<id>`, затем текст статьи,
+  извлечённый адаптером.
+- `image_urls_json` — URL изображений: из RSS (`<img>`, `enclosure`, `media:*`), а после
+  загрузки статьи — из HTML статьи в порядке следования; сами картинки не скачиваются.
+- `comments_count` — из `slash:comments` RSS, а после загрузки статьи может быть
+  уточнено адаптером (например, OpenNET показывает число сообщений в HTML).
+- `reactions_json` — `{}` из RSS; для OpenNET после загрузки статьи — оценки материала
+  `{plus, minus, score}` из HTML.
+- `comments_json`, `comments_fetched_at` — кэш комментариев и время их загрузки.
+- `article_fetched_at` — время загрузки полного текста статьи (`NULL` — ещё не загружен).
+
+## Адаптеры статей
+
+Код в `adapters/` использует только стандартную библиотеку. Контракт модуля-адаптера:
+
+```python
+parse_article(html, url) -> {
+    "content_text": str,
+    "image_urls": list[str],      # в порядке следования, абсолютные URL
+    "comments_count": int | None,
+    "reactions_json": str,        # JSON-строка, как в БД
+}
+parse_comments(html, url) -> list[dict] | None  # None — комментарии не поддерживаются
+```
+
+Выбор адаптера — по домену URL (`adapters.get_adapter(url)`), для остальных источников
+работает `generic.py` (текст и картинки из `<article>`/`<main>`/`<body>`).
+
+| Сайт | Селекторы | Что извлекается |
+|---|---|---|
+| OpenNET.ru | `#r_memo` — текст статьи и `<img src>`; `#vt_1_<id>` / `span[title^="всего:"]` — оценки; `b Обсуждение` + ссылка `(N)` — число комментариев; `table[id^="msgshow_"]`, `td.chdr`, `a.nick`, `td.ctxt` — комментарии | `content_text`, `image_urls` в порядке следования, `comments_count`, `reactions_json` (`plus`/`minus`/`score`); комментарии: автор, время (MSK, `+03:00`), текст, оценка комментария (`rating`) |
+| Kod.ru | `div[class^="NewsDetail_content__"]` — текст и `<img>`; карточки `figure.kg-bookmark-card` исключаются | `content_text`, `image_urls` в порядке следования; `comments_count` — `None` (на сайте комментарии вынесены в Telegram, `parse_comments` возвращает `None`), `reactions_json` — `{}` |
+
+## Счётчик скорости сети
+
+`GET /api/netstat` читает `/proc/net/dev` (только стандартная библиотека), суммирует
+`rx_bytes`/`tx_bytes` по всем интерфейсам кроме `lo` (либо по `NET_IFACE` из `config.py`,
+по умолчанию `"auto"`), хранит предыдущий замер в памяти процесса и возвращает
+`rx_bps`, `tx_bps`, `rx_kib_s`, `tx_kib_s` (первый замер после старта — нули).
+`fetch.py` дополнительно пишет в итоговый JSON и `last_result` среднюю скорость
+запуска: `avg_speed_bytes_s` и `avg_speed_kib_s`.
 
 ## Сетевые ограничения
 
@@ -239,10 +300,11 @@ sqlite3 -header -column news.db \
 ## Проверка
 
 ```bash
-python3 test_fetch.py     # 11 тестов
-python3 test_web.py       # 6 тестов
+python3 test_fetch.py       # 12 тестов
+python3 test_web.py         # 10 тестов
+python3 test_adapters.py    # 5 тестов
 # или всё сразу:
-python3 -m unittest -v test_fetch test_web
+python3 -m unittest -v test_fetch test_web test_adapters
 ```
 
 `test_fetch.py` проверяет: лимит 10 записей, повторный запуск без дублей, fallback по
@@ -251,11 +313,18 @@ URL, robots.txt (запрет, 404), свежий кэш без сетевого
 запись в `fetch_log` с `used_fallback_cache = 1`, пропуск только сломанного источника
 без кэша. Все HTTP-ответы в этих тестах поддельные, реальная сеть не используется.
 
-`test_web.py` поднимает настоящий `ThreadingHTTPServer` на `127.0.0.1:0` с временной БД
-и подменённым фоновым runner: проверяет `GET /` → 200 и статьи из БД в нужном порядке,
-`GET /health` → 200 и `{"status": "ok"}`, `GET /api/articles`, `POST /api/refresh` → 202,
+`test_web.py` поднимает настоящий `ThreadingHTTPServer` на `127.0.0.1:0` с временной БД,
+подменённым фоновым runner, тестовым `/proc/net/dev` и фейковым HTTP-клиентом для статей:
+проверяет `GET /` → 200 и статьи из БД в нужном порядке, `GET /health` → 200,
+парсер `/proc/net/dev` и `GET /api/netstat` → 200, `GET /article/<id>` → 200 с загрузкой
+и кэшированием статьи, `POST /api/article/<id>/comments` (загрузка и повторный ответ из
+кэша), 404 для неизвестной статьи, `GET /api/articles`, `POST /api/refresh` → 202,
 статус `running`, повторный POST → 409, завершение фоновой задачи, обновление списка
 после неё и `GET /api/log`.
+
+`test_adapters.py` проверяет адаптеры OpenNET.ru и Kod.ru на HTML-фикстурах из
+`tests/fixtures/`: текст статьи, порядок картинок, число комментариев, оценки статьи
+и комментариев OpenNET, отсутствие комментариев у Kod.ru.
 
 Ручная проверка на реальной базе:
 
@@ -288,10 +357,15 @@ sqlite3 news.db "SELECT count(*) FROM articles;"
 
 ## Известные ограничения
 
-- В RSS нет комментариев и реакций, поэтому `comments_count` у всех записей `NULL`,
-  а `reactions_json` — `{}`. Кнопка «Комментарии» — неактивная заглушка.
+- В RSS нет комментариев и реакций, поэтому до открытия статьи `comments_count` у записей
+  `NULL`, а `reactions_json` — `{}`. После загрузки страницы OpenNET число комментариев
+  и оценки материала уточняются из HTML; у Kod.ru комментариев на сайте нет (только
+  ссылка на Telegram), поэтому там `Комментарии: N/A`.
 - У OpenNET.ru в RSS нет изображений (`[]`); у Kod.ru сохранены только URL картинок
-  из RSS. В веб-интерфейсе изображения пока не выводятся, только placeholder.
+  из RSS. После открытия статьи URL картинок берутся из HTML в порядке следования,
+  но сами изображения не скачиваются — в интерфейсе только placeholder.
+- Комментарии OpenNET загружаются по кнопке отдельным запросом HTML (повторно), после
+  чего кэшируются в БД; при большом числе комментариев страница получается тяжёлой.
 - Существующие записи не обновляются: если RSS позже изменит заголовок или описание
   у того же `guid`/URL, строка в БД останется прежней.
 - Повторных попыток при ошибке RSS нет: источник пропускается, причина пишется в

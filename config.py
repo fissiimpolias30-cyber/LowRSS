@@ -41,3 +41,5 @@ WEB_HOST = "127.0.0.1"
 WEB_PORT = 8765
 WEB_FEED_LIMIT = 100
 WEB_FETCH_TIMEOUT = 300.0
+# Интерфейс для счётчика сети в /api/netstat: "auto" — все, кроме lo.
+NET_IFACE = "auto"

@@ -10,6 +10,7 @@ import argparse
 import copy
 import html
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -17,13 +18,16 @@ import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlparse
 
+import adapters
 import db
+import fetch as fetch_module
 from config import (
     BASE_DIR,
     DEFAULT_DB,
+    NET_IFACE,
     WEB_FEED_LIMIT,
     WEB_FETCH_TIMEOUT,
     WEB_HOST,
@@ -31,6 +35,10 @@ from config import (
 )
 
 STATIC_DIR = BASE_DIR / "static"
+ARTICLE_PATH_RE = re.compile(r"^/article/(\d+)/?$")
+ARTICLE_COMMENTS_RE = re.compile(r"^/api/article/(\d+)/comments$")
+MAX_ARTICLE_BYTES = 5 * 1024 * 1024
+NETSTAT_PROC_PATH = Path("/proc/net/dev")
 STATIC_FILES = {
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
@@ -175,6 +183,315 @@ class RefreshManager:
             self._started_at = None
 
 
+class NetStatError(RuntimeError):
+    """Не удалось прочитать /proc/net/dev или выбрать интерфейс."""
+
+
+def parse_proc_net_dev(text: str, iface: str = "auto") -> dict[str, Any]:
+    """Суммирует rx_bytes/tx_bytes из /proc/net/dev (без lo в режиме auto)."""
+    interfaces: dict[str, dict[str, int]] = {}
+    for line in text.splitlines()[2:]:
+        if ":" not in line:
+            continue
+        name, raw_fields = line.split(":", 1)
+        name = name.strip()
+        fields = raw_fields.split()
+        if not name:
+            continue
+        if len(fields) < 16:
+            raise NetStatError(f"строка интерфейса {name} неполная")
+        try:
+            rx_bytes = int(fields[0])
+            tx_bytes = int(fields[8])
+        except ValueError as exc:
+            raise NetStatError(f"некорректные счётчики интерфейса {name}") from exc
+        interfaces[name] = {"rx_bytes": rx_bytes, "tx_bytes": tx_bytes}
+
+    if iface and iface != "auto":
+        if iface not in interfaces:
+            raise NetStatError(f"интерфейс {iface} не найден в /proc/net/dev")
+        selected = {iface: interfaces[iface]}
+    else:
+        selected = {
+            name: counters
+            for name, counters in interfaces.items()
+            if name != "lo"
+        }
+    if not selected:
+        raise NetStatError("в /proc/net/dev нет подходящих интерфейсов")
+
+    return {
+        "interfaces": selected,
+        "rx_bytes": sum(item["rx_bytes"] for item in selected.values()),
+        "tx_bytes": sum(item["tx_bytes"] for item in selected.values()),
+    }
+
+
+class NetStatMonitor:
+    """Хранит предыдущий замер /proc/net/dev и считает скорость за интервал."""
+
+    def __init__(
+        self,
+        proc_path: str | Path = NETSTAT_PROC_PATH,
+        iface: str = NET_IFACE,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.proc_path = Path(proc_path)
+        self.iface = iface
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._previous: tuple[float, int, int] | None = None
+
+    def sample(self) -> dict[str, Any]:
+        try:
+            text = self.proc_path.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            raise NetStatError(f"не удалось прочитать {self.proc_path}: {exc}") from exc
+        totals = parse_proc_net_dev(text, self.iface)
+        now = self._clock()
+        rx_bytes = int(totals["rx_bytes"])
+        tx_bytes = int(totals["tx_bytes"])
+
+        with self._lock:
+            previous = self._previous
+            self._previous = (now, rx_bytes, tx_bytes)
+
+        rx_bps = 0.0
+        tx_bps = 0.0
+        if previous is not None:
+            prev_time, prev_rx, prev_tx = previous
+            elapsed = now - prev_time
+            if elapsed > 0:
+                rx_bps = max(0, rx_bytes - prev_rx) / elapsed
+                tx_bps = max(0, tx_bytes - prev_tx) / elapsed
+
+        return {
+            "ok": True,
+            "iface": self.iface,
+            "rx_bps": round(rx_bps, 1),
+            "tx_bps": round(tx_bps, 1),
+            "rx_kib_s": round(rx_bps / 1024, 2),
+            "tx_kib_s": round(tx_bps / 1024, 2),
+            "rx_bytes": rx_bytes,
+            "tx_bytes": tx_bytes,
+            "interfaces": sorted(totals["interfaces"]),
+        }
+
+
+class ArticleNotFound(LookupError):
+    """Статья с указанным id отсутствует в БД."""
+
+
+class ArticleFetchError(RuntimeError):
+    """Не удалось скачать или разобрать HTML статьи."""
+
+
+_CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.I)
+_META_CHARSET_RE = re.compile(
+    rb"<meta[^>]+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.I
+)
+
+
+def decode_html(content: bytes, headers: Mapping[str, str]) -> str:
+    """Декодирует HTML с учётом charset из заголовка или <meta charset>."""
+    charset = ""
+    for key, value in headers.items():
+        if str(key).lower() == "content-type":
+            match = _CHARSET_RE.search(str(value))
+            if match:
+                charset = match.group(1)
+            break
+    if not charset:
+        match = _META_CHARSET_RE.search(content[:8192])
+        if match:
+            charset = match.group(1).decode("ascii", "ignore")
+    charset = charset.strip().lower()
+    aliases = {
+        "koi8r": "koi8-r",
+        "koi8u": "koi8-u",
+        "windows-1251": "cp1251",
+        "win-1251": "cp1251",
+    }
+    charset = aliases.get(charset, charset or "utf-8")
+    try:
+        return content.decode(charset)
+    except (LookupError, UnicodeDecodeError):
+        return content.decode("utf-8", errors="replace")
+
+
+class ArticleService:
+    """Скачивает HTML статьи по требованию, парсит адаптером и кэширует в БД."""
+
+    def __init__(
+        self,
+        db_path: Path,
+        *,
+        client_factory: Callable[[], Any] | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self.client_factory = client_factory
+        self._sleep = sleep
+
+    def get_row(self, article_id: int) -> dict[str, Any]:
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        if row is None:
+            raise ArticleNotFound(f"статья {article_id} не найдена")
+        return row
+
+    def _fetch_html(self, row: Mapping[str, Any]) -> str:
+        if self.client_factory is not None:
+            client = self.client_factory()
+        else:
+            client = fetch_module.RateLimitedHttpClient(sleep=self._sleep)
+        try:
+            session = getattr(client, "session", None)
+            if session is not None:
+                session.headers["Accept"] = (
+                    "text/html,application/xhtml+xml,*/*;q=0.8"
+                )
+            conn = db.connect(self.db_path)
+            try:
+                robots = fetch_module.RobotsPolicy(conn, client, sleep=self._sleep)
+                decision = robots.check(str(row["source_name"]), str(row["url"]))
+            finally:
+                conn.close()
+            if not decision.allowed:
+                raise ArticleFetchError(
+                    decision.error or "доступ запрещён robots.txt"
+                )
+            try:
+                response = client.get(str(row["url"]))
+            except fetch_module.FetchError as exc:
+                raise ArticleFetchError(str(exc)) from exc
+            if response.status_code != 200:
+                raise ArticleFetchError(f"HTTP {response.status_code}")
+            if len(response.content) > MAX_ARTICLE_BYTES:
+                raise ArticleFetchError(
+                    f"HTML статьи больше {MAX_ARTICLE_BYTES} байт"
+                )
+            return decode_html(response.content, response.headers)
+        finally:
+            client.close()
+
+    def ensure_article(
+        self, article_id: int
+    ) -> tuple[dict[str, Any], str | None]:
+        """Возвращает статью; при первом открытии скачивает и сохраняет HTML."""
+        row = self.get_row(article_id)
+        if row.get("article_fetched_at"):
+            return row, None
+        try:
+            html_text = self._fetch_html(row)
+        except ArticleFetchError as exc:
+            return row, str(exc)
+
+        adapter = adapters.get_adapter(str(row["url"]))
+        try:
+            parsed = adapter.parse_article(html_text, str(row["url"]))
+        except Exception as exc:  # noqa: BLE001 - ошибка парсера не должна ронять сервер
+            return row, f"ошибка разбора статьи: {exc}"
+
+        content_text = str(parsed.get("content_text") or "")
+        images = parsed.get("image_urls") or []
+        existing_images = str(row.get("image_urls_json") or "[]")
+        image_urls_json = (
+            json.dumps(images, ensure_ascii=False)
+            if isinstance(images, list) and images
+            else existing_images
+        )
+        comments_count = parsed.get("comments_count")
+        if not isinstance(comments_count, int) or isinstance(comments_count, bool):
+            comments_count = None
+        reactions = parsed.get("reactions_json")
+        if not isinstance(reactions, str):
+            reactions = json.dumps(reactions or {}, ensure_ascii=False)
+
+        conn = db.connect(self.db_path)
+        try:
+            db.update_article_full(
+                conn,
+                article_id,
+                content_text=content_text,
+                image_urls_json=image_urls_json,
+                comments_count=comments_count,
+                reactions_json=reactions,
+                article_fetched_at=utc_now_iso(),
+            )
+            updated = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        if updated is None:
+            raise ArticleNotFound(f"статья {article_id} не найдена")
+        return updated, None
+
+    def load_comments(self, article_id: int) -> dict[str, Any]:
+        row = self.get_row(article_id)
+        if row.get("comments_fetched_at"):
+            comments = _json_list(row.get("comments_json"))
+            return {
+                "ok": True,
+                "article_id": article_id,
+                "comments": comments,
+                "count": len(comments),
+                "cached": True,
+            }
+
+        html_text = self._fetch_html(row)
+        adapter = adapters.get_adapter(str(row["url"]))
+        parsed = adapter.parse_comments(html_text, str(row["url"]))
+        supported = parsed is not None
+        comments = [
+            item for item in (parsed or []) if isinstance(item, dict)
+        ]
+        conn = db.connect(self.db_path)
+        try:
+            count_update: int | None = None
+            if supported and row.get("comments_count") is None:
+                count_update = len(comments)
+            db.save_article_comments(
+                conn,
+                article_id,
+                comments_json=json.dumps(comments, ensure_ascii=False),
+                comments_fetched_at=utc_now_iso(),
+                comments_count=count_update,
+            )
+        finally:
+            conn.close()
+        return {
+            "ok": True,
+            "article_id": article_id,
+            "comments": comments,
+            "count": len(comments),
+            "cached": False,
+            "supported": supported,
+        }
+
+
+def _json_list(value: Any) -> list[Any]:
+    if not value:
+        return []
+    try:
+        data = json.loads(str(value))
+    except (TypeError, ValueError):
+        return []
+    return data if isinstance(data, list) else []
+
+
+def _json_dict(value: Any) -> dict[str, Any]:
+    if not value:
+        return {}
+    try:
+        data = json.loads(str(value))
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 _IMAGE_JSON_EMPTY = (None, "", "[]")
 
 
@@ -234,7 +551,10 @@ def _card_html(article: dict[str, Any]) -> str:
             <time datetime="{published_at}">{display_date}</time>
             <span class="source">{source}</span>
           </div>
-          <h2 class="news-title"><a href="{href}" target="_blank" rel="noopener noreferrer">{title}</a></h2>{summary_html}
+          <div class="news-title-row">
+            <h2 class="news-title"><a href="/article/{int(article['id'])}">{title}</a></h2>
+            <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
+          </div>{summary_html}
           <div class="news-actions">
             <span class="comments-count">Комментарии: {html.escape(comments_label)}</span>
             <button type="button" class="comments-button" disabled title="Раздел комментариев появится позже">Комментарии</button>
@@ -317,7 +637,10 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
         <h1>Новости</h1>
         <p class="subtitle">Локальная лента из news.db</p>
       </div>
-      <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
+      <div class="topbar-actions">
+        <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
+      </div>
     </div>
   </header>
 
@@ -340,6 +663,194 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
 """
 
 
+def _render_comment(comment: Mapping[str, Any]) -> str:
+    author = html.escape(str(comment.get("author") or "Аноним"), quote=True)
+    published = format_display_date(comment.get("published_at"))
+    rating = comment.get("rating")
+    rating_html = ""
+    if isinstance(rating, Mapping):
+        plus = int(rating.get("plus", 0) or 0)
+        minus = int(rating.get("minus", 0) or 0)
+        score = int(rating.get("score", plus - minus) or 0)
+        rating_html = (
+            f'<span class="comment-rating" title="+{plus} / −{minus}">'
+            f"оценка: {score:+d}</span>"
+        )
+    paragraphs = [
+        p.strip()
+        for p in re.split(r"\n{2,}", str(comment.get("text") or ""))
+        if p.strip()
+    ]
+    text_html = "\n".join(
+        f"        <p>{html.escape(paragraph)}</p>" for paragraph in paragraphs
+    ) or "        <p></p>"
+    return f"""      <article class="comment">
+        <div class="comment-head">
+          <strong class="comment-author">{author}</strong>
+          <time>{html.escape(published)}</time>
+          {rating_html}
+        </div>
+        <div class="comment-text">
+{text_html}
+        </div>
+      </article>"""
+
+
+def _render_comments_block(row: Mapping[str, Any]) -> str:
+    comments_count = row.get("comments_count")
+    if comments_count is None:
+        return '<p class="comments-na">Комментарии: N/A</p>'
+
+    title = (
+        f'<h2 class="comments-title">Комментарии: {int(comments_count)}</h2>'
+    )
+    if row.get("comments_fetched_at"):
+        comments = [
+            item for item in _json_list(row.get("comments_json"))
+            if isinstance(item, Mapping)
+        ]
+        if comments:
+            items = "\n".join(_render_comment(item) for item in comments)
+            return f'{title}\n    <div class="comments-list">\n{items}\n    </div>'
+        return f'{title}\n    <p class="comments-empty">Комментариев пока нет.</p>'
+
+    article_id = int(row["id"])
+    return (
+        f'{title}\n'
+        f'    <button id="load-comments-btn" class="load-comments-button" '
+        f'type="button" data-article-id="{article_id}">Загрузить комментарии</button>\n'
+        f'    <p id="comments-error" class="comments-error" role="alert"></p>'
+    )
+
+
+def render_article_page(
+    row: Mapping[str, Any], error: str | None = None
+) -> str:
+    article_id = int(row["id"])
+    title = html.escape(str(row.get("title") or "Без заголовка"), quote=True)
+    source = html.escape(str(row.get("source_name") or ""), quote=True)
+    display_date = html.escape(
+        format_display_date(row.get("published_at") or row.get("fetched_at")),
+        quote=True,
+    )
+    url = _safe_href(row.get("url"))
+    href = html.escape(url, quote=True)
+
+    content_text = str(row.get("content_text") or "")
+    paragraphs = [
+        p.strip()
+        for p in re.split(r"\n{2,}", content_text)
+        if p.strip()
+    ]
+    if paragraphs:
+        content_html = "\n".join(
+            f'      <p>{html.escape(paragraph)}</p>' for paragraph in paragraphs
+        )
+    else:
+        summary = str(row.get("summary") or "").strip()
+        content_html = (
+            f'      <p>{html.escape(summary)}</p>'
+            if summary
+            else '      <p class="article-empty">Текст статьи не извлечён.</p>'
+        )
+
+    error_html = ""
+    if error:
+        error_html = (
+            '<p class="article-error" role="alert">'
+            f"Не удалось загрузить полный текст: {html.escape(error)}. "
+            "Показан сохранённый анонс.</p>"
+        )
+
+    reactions = _json_dict(row.get("reactions_json"))
+    reactions_html = ""
+    if reactions:
+        plus = int(reactions.get("plus", 0) or 0)
+        minus = int(reactions.get("minus", 0) or 0)
+        score = int(reactions.get("score", plus - minus) or 0)
+        reactions_html = (
+            f'<span class="article-reactions" title="+{plus} / −{minus}">'
+            f"Оценки: +{plus} / −{minus} (итог {score:+d})</span>"
+        )
+
+    images = [
+        str(item) for item in _json_list(row.get("image_urls_json"))
+        if isinstance(item, str)
+    ]
+    if images:
+        placeholders = "\n".join(
+            f'      <div class="article-image-placeholder" '
+            f'data-image-url="{html.escape(image, quote=True)}">'
+            f"<span>Место для изображения {index}</span>"
+            f"<small>{html.escape(image)}</small></div>"
+            for index, image in enumerate(images, start=1)
+        )
+        images_html = (
+            '    <section class="article-images" aria-label="Изображения статьи">\n'
+            f"{placeholders}\n    </section>"
+        )
+    else:
+        images_html = ""
+
+    comments_html = _render_comments_block(row)
+    loaded_note = (
+        "Полный текст загружен и сохранён локально."
+        if row.get("article_fetched_at")
+        else "Полный текст ещё не загружался."
+    )
+
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{title} — Новости</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1><a class="brand-link" href="/">Новости</a></h1>
+        <p class="subtitle">{source}</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <a class="back-link" href="/">← К ленте</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <article class="article-page" data-article-id="{article_id}">
+      <h1 class="article-title">{title}</h1>
+      <div class="news-meta">
+        <time>{display_date}</time>
+        <span class="source">{source}</span>
+        {reactions_html}
+      </div>
+      <p class="article-original">
+        <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
+        <span class="article-loaded-note">{loaded_note}</span>
+      </p>
+      {error_html}
+      <div class="article-content">
+{content_html}
+      </div>
+{images_html}
+    </article>
+
+    <section class="article-comments" aria-label="Комментарии">
+    {comments_html}
+    </section>
+  </main>
+</body>
+</html>
+"""
+
+
 class NewsHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -353,10 +864,14 @@ class NewsHTTPServer(ThreadingHTTPServer):
         runner: Callable[[Path], dict[str, Any]] | None = None,
         manager: RefreshManager | None = None,
         quiet: bool = False,
+        netstat: NetStatMonitor | None = None,
+        articles: ArticleService | None = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.quiet = quiet
         self.refresh = manager or RefreshManager(self.db_path, runner=runner)
+        self.netstat = netstat or NetStatMonitor()
+        self.articles = articles or ArticleService(self.db_path)
         super().__init__(server_address, handler_class)
 
 
@@ -463,6 +978,27 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"status": "ok"})
             return
 
+        if path == "/api/netstat":
+            try:
+                data = self.server.netstat.sample()
+            except NetStatError as exc:
+                self._send_json(503, {"error": str(exc)})
+                return
+            self._send_json(200, data)
+            return
+
+        article_match = ARTICLE_PATH_RE.match(path)
+        if article_match:
+            article_id = int(article_match.group(1))
+            try:
+                row, error = self.server.articles.ensure_article(article_id)
+            except ArticleNotFound:
+                self._send_not_found(path)
+                return
+            body = render_article_page(row, error).encode("utf-8")
+            self._send_bytes(200, body, "text/html; charset=utf-8")
+            return
+
         if path == "/api/articles":
             limit = self._query_limit(parsed.query, default=WEB_FEED_LIMIT)
             if limit is None:
@@ -511,6 +1047,25 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         self._read_optional_body()
+
+        comments_match = ARTICLE_COMMENTS_RE.match(parsed.path)
+        if comments_match:
+            article_id = int(comments_match.group(1))
+            try:
+                result = self.server.articles.load_comments(article_id)
+            except ArticleNotFound:
+                self._send_json(
+                    404, {"error": "not found", "article_id": article_id}
+                )
+                return
+            except ArticleFetchError as exc:
+                self._send_json(
+                    502, {"error": str(exc), "article_id": article_id}
+                )
+                return
+            self._send_json(200, result)
+            return
+
         if parsed.path != "/api/refresh":
             self._send_not_found(parsed.path)
             return
@@ -531,6 +1086,9 @@ def create_server(
     *,
     runner: Callable[[Path], dict[str, Any]] | None = None,
     quiet: bool = False,
+    netstat: NetStatMonitor | None = None,
+    article_client_factory: Callable[[], Any] | None = None,
+    article_sleep: Callable[[float], None] = time.sleep,
 ) -> NewsHTTPServer:
     path = Path(db_path)
     conn = db.connect(path)
@@ -538,12 +1096,17 @@ def create_server(
         db.init_db(conn)
     finally:
         conn.close()
+    articles = ArticleService(
+        path, client_factory=article_client_factory, sleep=article_sleep
+    )
     return NewsHTTPServer(
         (host, port),
         NewsRequestHandler,
         db_path=path,
         runner=runner,
         quiet=quiet,
+        netstat=netstat,
+        articles=articles,
     )
 
 

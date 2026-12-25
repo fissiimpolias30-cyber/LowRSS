@@ -31,7 +31,10 @@ CREATE TABLE IF NOT EXISTS articles (
     content_text     TEXT,
     image_urls_json  TEXT NOT NULL DEFAULT '[]',
     comments_count   INTEGER,
-    reactions_json   TEXT NOT NULL DEFAULT '{}'
+    reactions_json   TEXT NOT NULL DEFAULT '{}',
+    comments_json    TEXT,
+    article_fetched_at  TEXT,
+    comments_fetched_at TEXT
 );
 
 -- Основной ключ дедупликации: (source_id, guid).
@@ -75,8 +78,22 @@ def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
     return conn
 
 
+_ARTICLE_MIGRATION_COLUMNS = (
+    ("comments_json", "TEXT"),
+    ("article_fetched_at", "TEXT"),
+    ("comments_fetched_at", "TEXT"),
+)
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    # Миграция уже существующих баз, созданных до появления полного текста статей.
+    columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(articles)").fetchall()
+    }
+    for name, column_type in _ARTICLE_MIGRATION_COLUMNS:
+        if name not in columns:
+            conn.execute(f"ALTER TABLE articles ADD COLUMN {name} {column_type}")
     conn.commit()
 
 
@@ -227,3 +244,88 @@ def get_articles(
         (limit,),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def get_article(conn: sqlite3.Connection, article_id: int) -> dict[str, object] | None:
+    row = conn.execute(
+        """
+        SELECT
+            a.id,
+            a.source_id,
+            a.guid,
+            a.url,
+            a.title,
+            a.summary,
+            a.published_at,
+            a.fetched_at,
+            a.content_text,
+            a.image_urls_json,
+            a.comments_count,
+            a.reactions_json,
+            a.comments_json,
+            a.article_fetched_at,
+            a.comments_fetched_at,
+            s.name AS source_name,
+            s.site_url AS source_site_url
+        FROM articles AS a
+        JOIN sources AS s ON s.id = a.source_id
+        WHERE a.id = ?
+        """,
+        (article_id,),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
+def update_article_full(
+    conn: sqlite3.Connection,
+    article_id: int,
+    *,
+    content_text: str,
+    image_urls_json: str,
+    comments_count: int | None,
+    reactions_json: str,
+    article_fetched_at: str,
+) -> None:
+    """Сохраняет полный текст статьи, картинки и метаданные после парсинга."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE articles
+            SET content_text = ?,
+                image_urls_json = ?,
+                comments_count = COALESCE(?, comments_count),
+                reactions_json = ?,
+                article_fetched_at = ?
+            WHERE id = ?
+            """,
+            (
+                content_text,
+                image_urls_json,
+                comments_count,
+                reactions_json,
+                article_fetched_at,
+                article_id,
+            ),
+        )
+
+
+def save_article_comments(
+    conn: sqlite3.Connection,
+    article_id: int,
+    *,
+    comments_json: str,
+    comments_fetched_at: str,
+    comments_count: int | None = None,
+) -> None:
+    """Кэширует комментарии статьи; comments_fetched_at отмечает факт загрузки."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE articles
+            SET comments_json = ?,
+                comments_fetched_at = ?,
+                comments_count = COALESCE(?, comments_count)
+            WHERE id = ?
+            """,
+            (comments_json, comments_fetched_at, comments_count, article_id),
+        )
