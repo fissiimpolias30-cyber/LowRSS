@@ -1,27 +1,28 @@
 # LowRSS — Инструкции для ИИ-агента
 
 ## Окружение и стек
-- ОС: Debian 12, Python 3.11+ (системный; `.venv` опционален, если зависимости не стоят глобально).
-- БД: SQLite (`news.db` в корне, исключена из git).
-- Без новых внешних зависимостей: только stdlib, `requests` и `feedparser` (из `requirements.txt`). Веб-сервер — на `http.server.ThreadingHTTPServer`.
+- Debian 12, Python 3.11+ (системный; `.venv` опционален).
+- SQLite `news.db` в корне (исключена из git).
+- Без новых зависимостей: stdlib + `requests`, `feedparser`. Веб — `http.server.ThreadingHTTPServer`.
 
 ## Карта файлов
-- `config.py` — настройки, User-Agent, лимиты, `ROBOTS_CACHE_TTL` (48ч), `NET_IFACE = "auto"`, порт `8765`, RSS-источники.
-- `db.py` — схема SQLite (`sources`, `articles`, `robots_cache`, `fetch_log`), миграции, дедупликация.
-- `fetch.py` — загрузка `robots.txt` (кэш + ретраи + fallback) и RSS, статистика, `--json`, средняя скорость.
-- `adapters/` — `opennet.py`, `kodru.py`, `generic.py`, `dom.py`; контракт `parse_article` / `parse_comments`.
-- `web.py` — HTTP-сервер и API: `/`, `/health`, `/article/<id>`, `/api/articles`, `/api/refresh`, `/api/status`, `/api/log`, `/api/netstat`, `/api/article/<id>/comments`.
-- `list.py` — вывод статей в терминал.
-- `static/style.css`, `static/app.js` — локальный фронтенд без CDN и внешних шрифтов.
-- `test_fetch.py`, `test_web.py`, `test_adapters.py` — 27 тестов с моками сети и фикстурами в `tests/fixtures/`.
+- `config.py` — настройки, User-Agent, `ROBOTS_CACHE_TTL` (48ч), `NET_IFACE="auto"`, порт `8765`.
+- `db.py` — таблицы `sources` (вкл. `fetch_limit` 0..50, `etag`, `last_modified`), `articles`, `robots_cache`, `fetch_log`; миграции.
+- `fetch.py` — RSS с conditional GET (`If-None-Match`/`If-Modified-Since`, обработка 304), `fetch_limit=0` пропускает источник, статистика, `--json`.
+- `adapters/` — `opennet.py`, `kodru.py`, `overclockers.py`, `shazoo.py`, `generic.py`, `dom.py`, `_template.py`.
+- `web.py` — `/`, `/health`, `/settings`, `/article/<id>`, `/api/*` (articles, refresh, status, log, netstat, sources, comments).
+- `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети.
+- `tools/validate_adapter.py` — валидатор адаптеров (CLI).
+- `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py` (45 тестов).
+- `.opencode/skills/add-rss-source/SKILL.md` — скилл добавления нового источника.
 
-## Проверка после любых правок
+## Проверка
 - `python3 -m unittest -v test_fetch test_web test_adapters`
-- `node --check static/app.js` (если менялся JS)
+- `node --check static/app.js` (при правках JS)
 
-## Жёсткие запреты и экономия
-- Не перечитывай `README.md` целиком, если задача не про документацию — обновляй только нужный раздел.
-- Не трогай рабочий `news.db` в тестах — только временные БД / `tempfile`.
-- Никаких реальных HTTP-запросов в юнит-тестах; картинки не скачивать без явного запроса.
-- Не добавляй тяжёлые фреймворки (Flask/FastAPI/React) и внешние CDN.
-- Отвечай кратко: суть изменений, диффы или команды, без пересказа файлов целиком.
+## Запреты и экономия
+- Не перечитывай `README.md` целиком без необходимости.
+- В тестах — только временные БД и моки/фикстуры, без реальной сети.
+- Не обходи `robots.txt` и 403/Cloudflare; при блокировке фиксируй ограничение.
+- Не качать картинки без явного запроса; никаких тяжёлых фреймворков/CDN.
+- Отвечать кратко: суть, диффы, команды.
