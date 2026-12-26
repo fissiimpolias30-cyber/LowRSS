@@ -12,12 +12,13 @@
 - `adapters/` — `opennet.py`, `kodru.py`, `overclockers.py`, `shazoo.py`, `generic.py`, `dom.py`, `_template.py`.
 - `web.py` — `/`, `/health`, `/settings`, `/article/<id>`, `/api/*` (articles, refresh, status, log, netstat, sources, comments).
 - `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети.
-- `tools/validate_adapter.py` — валидатор адаптеров (CLI).
-- `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py` (45 тестов).
-- `.opencode/skills/add-rss-source/SKILL.md` — скилл добавления нового источника.
+- `tools/validate_adapter.py` — валидатор адаптеров (CLI, PASS=0/WARN=1/FAIL=2).
+- `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py`, `test_validator.py`.
+- [.opencode/skills/add-rss-source/SKILL.md](.opencode/skills/add-rss-source/SKILL.md) — скилл добавления нового источника; запуск `python3 tools/validate_adapter.py --url <URL> --json`.
 
 ## Проверка
-- `python3 -m unittest -v test_fetch test_web test_adapters`
+- `python3 -m unittest -v test_fetch test_web test_adapters test_validator`
+- `python3 tools/validate_adapter.py --url <URL статьи>` (или `--html-file <фикстура>`)
 - `node --check static/app.js` (при правках JS)
 
 ## Запреты и экономия
