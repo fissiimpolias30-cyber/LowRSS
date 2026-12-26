@@ -13,7 +13,7 @@ from __future__ import annotations
 from types import ModuleType
 from urllib.parse import urlparse
 
-from . import generic, kodru, opennet
+from . import generic, kodru, opennet, overclockers, shazoo
 
 
 def get_adapter(url: str) -> ModuleType:
@@ -22,7 +22,18 @@ def get_adapter(url: str) -> ModuleType:
         return opennet
     if host == "kod.ru" or host.endswith(".kod.ru"):
         return kodru
+    if host == "overclockers.ru" or host.endswith(".overclockers.ru"):
+        return overclockers
+    if host == "shazoo.ru" or host.endswith(".shazoo.ru"):
+        return shazoo
     return generic
 
 
-__all__ = ["generic", "kodru", "opennet", "get_adapter"]
+__all__ = [
+    "generic",
+    "kodru",
+    "opennet",
+    "overclockers",
+    "shazoo",
+    "get_adapter",
+]

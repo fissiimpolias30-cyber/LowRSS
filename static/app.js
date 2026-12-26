@@ -381,6 +381,51 @@
     });
   }
 
+  function setupSourceSettings() {
+    const forms = document.querySelectorAll(".source-limit-form");
+    if (!forms.length) {
+      return;
+    }
+    forms.forEach(function (form) {
+      const input = form.querySelector('input[name="fetch_limit"]');
+      const status = form.querySelector(".source-limit-status");
+      const button = form.querySelector('button[type="submit"]');
+      if (!input || !status) {
+        return;
+      }
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const value = Number(input.value);
+        if (!Number.isInteger(value) || value < 0 || value > 50) {
+          status.textContent = "Введите целое число от 0 до 50";
+          return;
+        }
+        if (button) {
+          button.disabled = true;
+        }
+        status.textContent = "Сохранение…";
+        try {
+          const data = await getJson(
+            "/api/sources/" + encodeURIComponent(String(form.dataset.sourceId)),
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ fetch_limit: value }),
+            }
+          );
+          const saved = data && data.fetch_limit;
+          status.textContent = "Сохранено: " + (saved === undefined ? value : saved);
+        } catch (error) {
+          status.textContent = "Ошибка: " + error.message;
+        } finally {
+          if (button) {
+            button.disabled = false;
+          }
+        }
+      });
+    });
+  }
+
   async function init() {
     setupThemeToggle();
     if (netstatLine) {
@@ -388,6 +433,7 @@
       window.setInterval(pollNetstat, 2000);
     }
     setupCommentsButton();
+    setupSourceSettings();
     if (!refreshButton || !statusLine) {
       return;
     }

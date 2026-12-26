@@ -50,6 +50,7 @@ class FakeClient:
     ) -> None:
         self.routes = routes
         self.calls: list[str] = []
+        self.request_headers: list[dict[str, str]] = []
         self.bytes_downloaded = 0
         self.requests_count = 0
 
@@ -59,15 +60,17 @@ class FakeClient:
         *,
         timeout: float | None = None,
         allow_redirects: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> FakeResponse:
         self.calls.append(url)
+        self.request_headers.append(dict(headers or {}))
         route = self.routes.get(url, (404, b"", {}))
         if isinstance(route, Exception):
             raise route
-        status, body, headers = route
+        status, body, headers_out = route
         self.bytes_downloaded += len(body)
         self.requests_count += 1
-        return FakeResponse(url, status, body, headers)
+        return FakeResponse(url, status, body, headers_out)
 
     def close(self) -> None:
         pass
@@ -135,10 +138,15 @@ class FetchSmokeTest(unittest.TestCase):
         entries: list[dict[str, str]],
         *,
         robots: bytes = ROBOTS_ALLOW,
+        feed_headers: dict[str, str] | None = None,
+        status: int = 200,
     ) -> tuple[Any, FakeClient]:
+        headers = {"Content-Type": "application/rss+xml"}
+        if feed_headers:
+            headers.update(feed_headers)
         routes = {
             ROBOTS_URL: (200, robots, {"Content-Type": "text/plain"}),
-            FEED_URL: (200, make_rss(entries), {"Content-Type": "application/rss+xml"}),
+            FEED_URL: (status, make_rss(entries), headers),
         }
         client = FakeClient(routes)
         with redirect_stdout(io.StringIO()):
@@ -516,6 +524,178 @@ class FetchSmokeTest(unittest.TestCase):
         self.assertEqual(log["stage"], "rss")
         self.assertEqual(log["used_fallback_cache"], 0)
         self.assertIn("HTTP 500", log["error"])
+
+    def test_conditional_get_saves_validators_and_handles_304(self) -> None:
+        entries = [make_entry(i) for i in range(1, 4)]
+        etag = '"feed-v1"'
+        last_modified = "Thu, 24 Dec 2026 12:00:00 GMT"
+        first, _ = self.fetch(
+            entries,
+            feed_headers={"ETag": etag, "Last-Modified": last_modified},
+        )
+        self.assertEqual(first.new, 3)
+
+        source = self.conn.execute(
+            "SELECT etag, last_modified FROM sources WHERE id = 1"
+        ).fetchone()
+        self.assertEqual(source["etag"], etag)
+        self.assertEqual(source["last_modified"], last_modified)
+
+        routes = {
+            FEED_URL: (
+                304,
+                b"",
+                {"ETag": etag, "Last-Modified": last_modified},
+            ),
+        }
+        client = FakeClient(routes)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            stats = run_fetch(self.conn, client=client, verbose=True)
+
+        self.assertIn("[RSS] Test Source: 304 Not Modified", out.getvalue())
+        self.assertEqual(stats.received, 0)
+        self.assertEqual(stats.new, 0)
+        self.assertEqual(stats.skipped, 0)
+        self.assertEqual(stats.feeds_ok, 1)
+        self.assertEqual(stats.feeds_failed, 0)
+        self.assertEqual(stats.not_modified, 1)
+        self.assertEqual(client.calls, [FEED_URL])
+        self.assertEqual(
+            client.request_headers[0],
+            {
+                "If-None-Match": etag,
+                "If-Modified-Since": last_modified,
+            },
+        )
+        self.assertEqual(client.bytes_downloaded, 0)
+        self.assertEqual(
+            self.conn.execute("SELECT count(*) FROM articles").fetchone()[0], 3
+        )
+        # После 304 валидаторы не затираются.
+        source = self.conn.execute(
+            "SELECT etag, last_modified FROM sources WHERE id = 1"
+        ).fetchone()
+        self.assertEqual(source["etag"], etag)
+        self.assertEqual(source["last_modified"], last_modified)
+
+    def test_conditional_get_updates_validators_on_200(self) -> None:
+        first, _ = self.fetch(
+            [make_entry(1)],
+            feed_headers={
+                "ETag": '"v1"',
+                "Last-Modified": "Thu, 24 Dec 2026 12:00:00 GMT",
+            },
+        )
+        self.assertEqual(first.new, 1)
+
+        new_etag = '"v2"'
+        new_last_modified = "Fri, 25 Dec 2026 09:30:00 GMT"
+        second, client = self.fetch(
+            [make_entry(1), make_entry(2)],
+            feed_headers={
+                "ETag": new_etag,
+                "Last-Modified": new_last_modified,
+            },
+        )
+        self.assertEqual(second.new, 1)
+        self.assertEqual(
+            client.request_headers[-1],
+            {
+                "If-None-Match": '"v1"',
+                "If-Modified-Since": "Thu, 24 Dec 2026 12:00:00 GMT",
+            },
+        )
+        source = self.conn.execute(
+            "SELECT etag, last_modified FROM sources WHERE id = 1"
+        ).fetchone()
+        self.assertEqual(source["etag"], new_etag)
+        self.assertEqual(source["last_modified"], new_last_modified)
+
+    def test_feed_without_validators_works_as_before(self) -> None:
+        first, _ = self.fetch([make_entry(1)])
+        self.assertEqual(first.new, 1)
+        source = self.conn.execute(
+            "SELECT etag, last_modified FROM sources WHERE id = 1"
+        ).fetchone()
+        self.assertIsNone(source["etag"])
+        self.assertIsNone(source["last_modified"])
+
+        second, client = self.fetch([make_entry(2)])
+        self.assertEqual(second.new, 1)
+        self.assertEqual(client.request_headers[-1], {})
+        self.assertEqual(second.bytes_downloaded, len(make_rss([make_entry(2)])))
+
+    def test_source_fetch_limit_values(self) -> None:
+        entries = [make_entry(i) for i in range(1, 61)]
+        for limit in (0, 1, 10, 50):
+            with self.subTest(limit=limit):
+                self.conn.execute("DELETE FROM articles")
+                self.conn.execute(
+                    "UPDATE sources SET fetch_limit = ? WHERE id = 1", (limit,)
+                )
+                self.conn.commit()
+                stats, client = self.fetch(entries)
+                expected = min(limit, len(entries))
+                self.assertEqual(stats.received, expected)
+                self.assertEqual(stats.new, expected)
+                if limit == 0:
+                    self.assertEqual(client.calls, [])
+                    self.assertTrue(stats.sources[0]["disabled"])
+                else:
+                    self.assertIn(FEED_URL, client.calls)
+                guids = [
+                    row["guid"]
+                    for row in self.conn.execute(
+                        "SELECT guid FROM articles ORDER BY id"
+                    ).fetchall()
+                ]
+                self.assertEqual(
+                    guids, [f"guid-{i}" for i in range(1, expected + 1)]
+                )
+
+    def test_source_limit_validation_and_defaults(self) -> None:
+        row = self.conn.execute(
+            "SELECT fetch_limit FROM sources WHERE id = 1"
+        ).fetchone()
+        self.assertEqual(row["fetch_limit"], 10)
+        self.assertTrue(db.update_source_limit(self.conn, 1, 0))
+        self.assertTrue(db.update_source_limit(self.conn, 1, 50))
+        self.assertFalse(db.update_source_limit(self.conn, 999, 5))
+        for bad in (-1, 51, 1.5, True, "10"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    db.update_source_limit(self.conn, 1, bad)  # type: ignore[arg-type]
+
+    def test_new_sources_are_seeded_with_defaults(self) -> None:
+        import config
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        conn = db.connect(Path(temp.name) / "sources.db")
+        self.addCleanup(conn.close)
+        db.init_db(conn)
+        db.seed_sources(conn)
+        rows = {row["rss_url"]: row for row in db.get_sources(conn)}
+        self.assertIn("https://overclockers.ru/rss/news.rss", rows)
+        self.assertIn("https://shazoo.ru/feed/rss", rows)
+        self.assertIn("https://www.igromania.ru/rss/news.xml", rows)
+        for url in (
+            "https://overclockers.ru/rss/news.rss",
+            "https://shazoo.ru/feed/rss",
+            "https://www.igromania.ru/rss/news.xml",
+        ):
+            self.assertEqual(rows[url]["fetch_limit"], 10)
+            self.assertIsNone(rows[url]["etag"])
+            self.assertIsNone(rows[url]["last_modified"])
+        config_urls = {source["rss_url"] for source in config.SOURCES}
+        self.assertTrue(
+            {
+                "https://overclockers.ru/rss/news.rss",
+                "https://shazoo.ru/feed/rss",
+                "https://www.igromania.ru/rss/news.xml",
+            }.issubset(config_urls)
+        )
 
 
 if __name__ == "__main__":

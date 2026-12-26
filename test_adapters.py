@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Тесты адаптеров OpenNET.ru и Kod.ru на сохранённых HTML-фикстурах."""
+"""Тесты адаптеров OpenNET.ru, Kod.ru, Overclockers.ru и Shazoo.ru на фикстурах."""
 
 from __future__ import annotations
 
@@ -8,11 +8,21 @@ import unittest
 from pathlib import Path
 
 import adapters
-from adapters import kodru, opennet
+from adapters import kodru, opennet, overclockers, shazoo
 
 FIXTURES = Path(__file__).resolve().parent / "tests" / "fixtures"
 OPENNET_URL = "https://www.opennet.ru/opennews/art.shtml?num=67002"
 KODRU_URL = "https://kod.ru/iphone-18-18e-air-2-makety"
+OVERCLOCKERS_URL = (
+    "https://overclockers.ru/world/show/143770/"
+    "krupnyj-vetropark-verbnaya-ves-v-rostovskoj-oblasti-planirujut-"
+    "zapustit-v-pervom-kvartale-2027-goda"
+)
+SHAZOO_URL = (
+    "https://shazoo.ru/2026/12/26/196171/"
+    "microsoft-perepisala-galereiu-fotografii-v-windows-11-s-pomoshhiu-ii-"
+    "i-otkazalas-ot-nativnogo-interfeisa"
+)
 
 
 def read_fixture(name: str) -> str:
@@ -91,10 +101,68 @@ class KodRuAdapterTest(unittest.TestCase):
         self.assertIsNone(kodru.parse_comments(self.html, KODRU_URL))
 
 
+class OverclockersAdapterTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.html = read_fixture("overclockers_article.html")
+
+    def test_parse_article_extracts_body_without_site_navigation(self) -> None:
+        result = overclockers.parse_article(self.html, OVERCLOCKERS_URL)
+
+        self.assertIn(
+            "Несмотря на совершенно справедливо неоднозначное отношение",
+            result["content_text"],
+        )
+        self.assertIn("Вербная ВЭС", result["content_text"])
+        self.assertNotIn("Регистрация", result["content_text"])
+        self.assertNotIn("Файловый архив", result["content_text"])
+        self.assertEqual(
+            result["image_urls"],
+            ["https://overclockers.ru/st/images/soft/2026/12/25/ves.jpg"],
+        )
+        self.assertIsNone(result["comments_count"])
+        self.assertEqual(json.loads(result["reactions_json"]), {})
+
+    def test_parse_comments_returns_none_without_static_comments(self) -> None:
+        self.assertIsNone(overclockers.parse_comments(self.html, OVERCLOCKERS_URL))
+
+
+class ShazooAdapterTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.html = read_fixture("shazoo_article.html")
+
+    def test_parse_article_extracts_body_and_skips_related(self) -> None:
+        result = shazoo.parse_article(self.html, SHAZOO_URL)
+
+        self.assertIn("Microsoft рассказала", result["content_text"])
+        self.assertIn("WinUI", result["content_text"])
+        # Блок Related__entries не должен попадать в текст и картинки статьи.
+        self.assertNotIn("Related", result["content_text"])
+        self.assertEqual(
+            result["image_urls"],
+            [
+                "https://cdn.shazoo.ru/c1024x654/896614_B0YrvPC_"
+                "all-new-gallery-1024x654-1.jpg"
+            ],
+        )
+        self.assertIsNone(result["comments_count"])
+        self.assertEqual(json.loads(result["reactions_json"]), {})
+
+    def test_parse_comments_returns_none_without_stable_block(self) -> None:
+        self.assertIsNone(shazoo.parse_comments(self.html, SHAZOO_URL))
+
+
 class AdapterRegistryTest(unittest.TestCase):
     def test_get_adapter_by_hostname(self) -> None:
         self.assertIs(adapters.get_adapter(OPENNET_URL), opennet)
         self.assertIs(adapters.get_adapter(KODRU_URL), kodru)
+        self.assertIs(adapters.get_adapter(OVERCLOCKERS_URL), overclockers)
+        self.assertIs(adapters.get_adapter(SHAZOO_URL), shazoo)
+        self.assertIs(
+            adapters.get_adapter(
+                "https://www.igromania.ru/news/171006/unbeatable/"
+            ),
+            adapters.generic,
+        )
         self.assertIs(
             adapters.get_adapter("https://example.test/news/1"), adapters.generic
         )

@@ -1,0 +1,1350 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+  <meta charset="utf-8">
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=5.0"
+  >
+  <meta
+    name="theme-color"
+    content="#000000"
+    media="(prefers-color-scheme: light)"
+  >
+  <meta
+    name="theme-color"
+    content="#000000"
+    media="(prefers-color-scheme: dark)"
+  >
+
+  <meta
+    name="robots"
+    content="max-image-preview:large"
+  >
+  <title>Microsoft переписала галерею &quot;Фотографий&quot; в Windows 11 с помощью ИИ и отказалась от нативного интерфейса - Shazoo</title>
+<meta name="description" content="Microsoft рассказала, как ИИ-агенты написали большую часть кода новой галереи в приложении &quot;Фотографии&quot; для Windows 11. Обновлённый интерфейс работает на веб-технологиях, а не на нативном фреймворке WinUI, и с 16...">
+<link rel="canonical" href="https://shazoo.ru/2026/12/26/196171/microsoft-perepisala-galereiu-fotografii-v-windows-11-s-pomoshhiu-ii-i-otkazalas-ot-nativnogo-interfeisa">
+<meta property="og:title" content="Microsoft переписала галерею &quot;Фотографий&quot; в Windows 11 с помощью ИИ и отказалась от нативного интерфейса">
+<meta property="og:description" content="Microsoft поручила ИИ-агентам переписать галерею &quot;Фотографий&quot; в Windows 11 и за пять недель получила 1021 коммит, а заодно возвращение уже исправленных багов. Новая версия работает на веб-технологиях вместо нативного WinUI, а в её коде нашли файлы с назва">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://cdn.shazoo.ru/c1200x630/896615_Cfhw78x_ms.jpg">
+
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@weareshazoo">
+<meta name="twitter:title" content="Microsoft переписала галерею &quot;Фотографий&quot; в Windows 11 с помощью ИИ и отказалась от нативного интерфейса">
+<meta name="twitter:description" content="Microsoft поручила ИИ-агентам переписать галерею &quot;Фотографий&quot; в Windows 11 и за пять недель получила 1021 коммит, а заодно возвращение уже исправленных багов. Новая версия работает на веб-технологиях вместо нативного WinUI, а в её коде нашли файлы с назва">
+<meta name="twitter:image" content="https://cdn.shazoo.ru/c1240x645/896615_Cfhw78x_ms.jpg">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Microsoft переписала галерею &quot;Фотографий&quot; в Windows 11 с помощью ИИ и отказалась от нативного интерфейса","description":"Microsoft рассказала, как ИИ-агенты написали большую часть кода новой галереи в приложении \"Фотографии\" для Windows 11. Обновлённый интерфейс работает на веб-технологиях, а не на нативном фреймворке WinUI, и с 16..."}</script>
+      <script type="application/ld+json">{"@context":"https://schema.org","@type":"NewsArticle","headline":"Microsoft переписала галерею \"Фотографий\" в Windows 11 с помощью ИИ и отказалась от нативного интерфейса","description":"Microsoft рассказала, как ИИ-агенты написали большую часть кода новой галереи в приложении \"Фотографии\" для Windows 11. Обновлённый интерфейс работает на веб-технологиях, а не на нативном фреймворке WinUI, и с 16...","url":"https://shazoo.ru/2026/12/26/196171/microsoft-perepisala-galereiu-fotografii-v-windows-11-s-pomoshhiu-ii-i-otkazalas-ot-nativnogo-interfeisa","mainEntityOfPage":"https://shazoo.ru/2026/12/26/196171/microsoft-perepisala-galereiu-fotografii-v-windows-11-s-pomoshhiu-ii-i-otkazalas-ot-nativnogo-interfeisa","inLanguage":"ru","datePublished":"2026-12-26T17:00:00+00:00","dateModified":"2026-12-26T17:46:16+00:00","author":{"@type":"Person","name":"Коэн","url":"https://shazoo.ru/users/Cohen","image":"https://cdn.shazoo.ru/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.gif"},"publisher":{"@type":"Organization","name":"Shazoo","logo":{"@type":"ImageObject","url":"https://shazoo.ru/assets/images/logo-medium.png"}},"image":"https://cdn.shazoo.ru/896615_Cfhw78x_ms.jpg"}</script>
+  
+  
+      <!-- Styles -->
+              <link
+        rel="stylesheet"
+        href="https://shazoo.ru/assets/css/frontend/style-core-BC7OuHCz.css"
+      >
+      
+  <link
+    rel="shortcut icon"
+    href="https://shazoo.ru/favicon.ico"
+  />
+  <link
+    rel="shortcut icon"
+    href="https://shazoo.ru/apple-touch-icon-precomposed.png"
+  />
+
+  <!-- Fonts -->
+  <link
+    rel="preconnect"
+    href="https://fonts.googleapis.com"
+  >
+  <link
+    rel="preconnect"
+    href="https://fonts.gstatic.com"
+    crossorigin
+  >
+      <link
+      href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800;900&family=Open+Sans:ital,wght@0,300;0,400;0,600;0,700;1,300;1,400;1,600;1,700&display=swap"
+      rel="stylesheet"
+    >
+  
+  <script>
+    window.app = {
+      props: {},
+      translations: {},
+      locale: 'ru',
+      iconHash: 'b146df5d18',
+          };
+  </script>
+
+  <!-- Scripts -->
+  <script type="text/javascript">const Ziggy={"url":"https:\/\/shazoo.ru","port":null,"defaults":{},"routes":{"frontend::home":{"uri":"\/","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::news":{"uri":"news","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::editorial":{"uri":"editorial","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::opinions":{"uri":"opinions","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::features":{"uri":"features","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::gold.promo":{"uri":"gold","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::blogs":{"uri":"blogs","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::click":{"uri":"click\/{token}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["token"]},"frontend::pixel":{"uri":"pixel\/{token}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["token"]},"frontend::account.gold.confirm":{"uri":"account\/gold\/confirm","methods":["POST"],"domain":"shazoo.ru"},"frontend::tags.view":{"uri":"tags\/{id}\/{slug?}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::tags.articles":{"uri":"tags\/{id}\/{slug}\/articles","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::tags.video":{"uri":"tags\/{id}\/{slug}\/video","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::tags.gallery":{"uri":"tags\/{id}\/{slug}\/gallery","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::tags.reviews":{"uri":"tags\/{id}\/{slug}\/reviews","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::tags.guides":{"uri":"tags\/{id}\/{slug}\/guides","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::tags.forum":{"uri":"tags\/{id}\/{slug}\/forum","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::forums.create":{"uri":"forums\/create","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::forums.store":{"uri":"forums\/create","methods":["POST"],"domain":"shazoo.ru"},"frontend::forums.edit":{"uri":"forums\/{forumId}\/{forumSlug}\/{topicId}\/{topicSlug}\/edit","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["forumId","forumSlug","topicId","topicSlug"]},"frontend::forums.update":{"uri":"forums\/{forumId}\/{forumSlug}\/{topicId}\/{topicSlug}","methods":["POST"],"domain":"shazoo.ru","parameters":["forumId","forumSlug","topicId","topicSlug"]},"frontend::forums.index":{"uri":"forums","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::forums.forum":{"uri":"forums\/{forumId}\/{forumSlug}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["forumId","forumSlug"]},"frontend::forums.topic":{"uri":"forums\/{forumId}\/{forumSlug}\/{topicId}\/{topicSlug}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["forumId","forumSlug","topicId","topicSlug"]},"frontend::entries.unread":{"uri":"unread","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::entries.clear-unread":{"uri":"unread","methods":["DELETE"],"domain":"shazoo.ru"},"frontend::entries.short-view":{"uri":"entries\/{id}\/{slug?}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id","slug"]},"frontend::entries.view.amp":{"uri":"{year}\/{month}\/{day}\/{id}\/{slug?}.amp","methods":["GET","HEAD"],"wheres":{"year":"[0-9]+","month":"[0-9]+","day":"[0-9]+"},"domain":"shazoo.ru","parameters":["year","month","day","id","slug"]},"frontend::entries.view":{"uri":"{year}\/{month}\/{day}\/{id}\/{slug?}","methods":["GET","HEAD"],"wheres":{"year":"[0-9]+","month":"[0-9]+","day":"[0-9]+"},"domain":"shazoo.ru","parameters":["year","month","day","id","slug"]},"frontend::entries.":{"uri":"news\/{slug}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::platforms.index":{"uri":"platforms","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::platforms.":{"uri":"platforms\/calendar","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::discounts.index":{"uri":"discounts","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::discounts.view":{"uri":"discounts\/items\/{token}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["token"]},"frontend::pages.view":{"uri":"pages\/{slug}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::comments.index":{"uri":"comments","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::comments.redirect":{"uri":"comments\/{token}\/redirect","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["token"]},"frontend::users.view":{"uri":"users\/{slug}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::users.blog":{"uri":"users\/{slug}\/blog","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::users.entries":{"uri":"users\/{slug}\/entries","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::users.friends":{"uri":"users\/{slug}\/friends","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::users.games":{"uri":"users\/{slug}\/games","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::users.activity":{"uri":"users\/{slug}\/activity","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"frontend::account.settings":{"uri":"account\/settings","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::account.settings.store":{"uri":"account\/settings","methods":["POST"],"domain":"shazoo.ru"},"frontend::account.resend.email":{"uri":"account\/resend","methods":["POST"],"domain":"shazoo.ru"},"frontend::account.deactivate":{"uri":"account\/deactivate","methods":["DELETE"],"domain":"shazoo.ru"},"frontend::account.connections.remove":{"uri":"account\/connections\/{id}","methods":["DELETE"],"domain":"shazoo.ru","parameters":["id"]},"frontend::account.gold.success":{"uri":"account\/gold\/{token}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["token"]},"frontend::account.gold.store":{"uri":"account\/gold","methods":["POST"],"domain":"shazoo.ru"},"frontend::account.gold.update":{"uri":"account\/gold\/{token}","methods":["POST"],"domain":"shazoo.ru","parameters":["token"]},"frontend::settings.home":{"uri":"settings\/home","methods":["POST"],"domain":"shazoo.ru"},"frontend::notifications.index":{"uri":"notifications","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::notifications.count":{"uri":"notifications\/count","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::notifications.view":{"uri":"notifications\/{id}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id"]},"frontend::notifications.clear":{"uri":"notifications\/{id?}","methods":["DELETE"],"domain":"shazoo.ru","parameters":["id"]},"frontend::messages.index":{"uri":"messages","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::messages.chat":{"uri":"messages\/{id}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["id"]},"frontend::search.index":{"uri":"search","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::search.entries":{"uri":"search\/entries","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::search.topics":{"uri":"search\/topics","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::search.tags":{"uri":"search\/tags","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::search.users":{"uri":"search\/users","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::search.comments":{"uri":"search\/comments","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::sitemaps.index":{"uri":"sitemaps","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::sitemaps.general":{"uri":"sitemaps\/general","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::sitemaps.entries":{"uri":"sitemaps\/entries\/{chunk?}","methods":["GET","HEAD"],"wheres":{"chunk":"\\d+"},"domain":"shazoo.ru","parameters":["chunk"]},"frontend::sitemaps.tags":{"uri":"sitemaps\/tags\/{chunk?}","methods":["GET","HEAD"],"wheres":{"chunk":"\\d+"},"domain":"shazoo.ru","parameters":["chunk"]},"frontend::sitemaps.forum":{"uri":"sitemaps\/forum\/{chunk?}","methods":["GET","HEAD"],"wheres":{"chunk":"\\d+"},"domain":"shazoo.ru","parameters":["chunk"]},"frontend::link":{"uri":"{token}","methods":["GET","HEAD"],"wheres":{"token":"[0-9A-Za-z]{10}"},"domain":"shazoo.ru","parameters":["token"]},"frontend::about.advertising":{"uri":"about\/advertising","methods":["GET","HEAD"],"domain":"shazoo.ru"},"frontend::about.view":{"uri":"about\/{slug?}","methods":["GET","HEAD"],"domain":"shazoo.ru","parameters":["slug"]},"api::threads.thread":{"uri":"api\/threads\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::threads.refresh":{"uri":"api\/threads\/{id}\/refresh","methods":["GET","HEAD"],"parameters":["id"]},"api::tags.autocomplete":{"uri":"api\/tags\/autocomplete","methods":["GET","HEAD"]},"api::tags.suggest":{"uri":"api\/tags\/suggest","methods":["GET","HEAD"]},"api::polls.details":{"uri":"api\/polls\/{id}\/votes\/{optionId}","methods":["GET","HEAD"],"parameters":["id","optionId"]},"api::polls.vote":{"uri":"api\/polls\/{id}\/votes\/{optionId}","methods":["POST"],"parameters":["id","optionId"]},"api::users.activity":{"uri":"api\/users\/{id}\/activity","methods":["GET","HEAD"],"parameters":["id"]},"api::users.suggest":{"uri":"api\/users\/suggest","methods":["GET","HEAD"]},"api::chats.chat":{"uri":"api\/chats\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::chats.messages":{"uri":"api\/chats\/{id}\/messages","methods":["GET","HEAD"],"parameters":["id"]},"api::chats.message":{"uri":"api\/chats\/{id}\/messages","methods":["POST"],"parameters":["id"]},"api::chats.lock":{"uri":"api\/chats\/{id}\/lock","methods":["POST"],"parameters":["id"]},"api::chats.hide":{"uri":"api\/chats\/{id}\/hide","methods":["POST"],"parameters":["id"]},"api::chats.create":{"uri":"api\/chats","methods":["POST"]},"api::weather.report":{"uri":"api\/weather\/report","methods":["GET","HEAD"]},"api::geo.countries.suggest":{"uri":"api\/geo\/countries\/suggest","methods":["GET","HEAD"]},"api::geo.states.suggest":{"uri":"api\/geo\/states\/suggest","methods":["GET","HEAD"]},"api::geo.cities.suggest":{"uri":"api\/geo\/cities\/suggest","methods":["GET","HEAD"]},"api::":{"uri":"api\/sessions","methods":["GET","HEAD"]},"api::users.index":{"uri":"api\/users","methods":["GET","HEAD"]},"api::users.autocomplete":{"uri":"api\/users\/autocomplete","methods":["GET","HEAD"]},"api::users.store":{"uri":"api\/users\/{id?}","methods":["POST"],"parameters":["id"]},"api::users.suspend":{"uri":"api\/users\/{id}\/suspend","methods":["POST"],"parameters":["id"]},"api::users.ban":{"uri":"api\/users\/{id}\/ban","methods":["POST"],"parameters":["id"]},"api::users.delete":{"uri":"api\/users\/{id}","methods":["DELETE"],"parameters":["id"]},"api::crosswords.index":{"uri":"api\/crosswords","methods":["GET","HEAD"]},"api::crosswords.create":{"uri":"api\/crosswords\/create","methods":["GET","HEAD"]},"api::crosswords.view":{"uri":"api\/crosswords\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::crosswords.store":{"uri":"api\/crosswords\/{id?}","methods":["POST"],"parameters":["id"]},"api::crosswords.delete":{"uri":"api\/crosswords\/{id}","methods":["DELETE"],"parameters":["id"]},"api::categories.index":{"uri":"api\/categories","methods":["GET","HEAD"]},"api::categories.autocomplete":{"uri":"api\/categories\/autocomplete","methods":["GET","HEAD"]},"api::categories.create":{"uri":"api\/categories\/create","methods":["GET","HEAD"]},"api::categories.view":{"uri":"api\/categories\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::categories.store":{"uri":"api\/categories\/{id?}","methods":["POST"],"parameters":["id"]},"api::categories.delete":{"uri":"api\/categories\/{id}","methods":["DELETE"],"parameters":["id"]},"api::home-sections.index":{"uri":"api\/home-sections","methods":["GET","HEAD"]},"api::home-sections.store":{"uri":"api\/home-sections\/{id?}","methods":["POST"],"parameters":["id"]},"api::home-sections.delete":{"uri":"api\/home-sections\/{id}","methods":["DELETE"],"parameters":["id"]},"api::tags.index":{"uri":"api\/tags","methods":["GET","HEAD"]},"api::tags.create":{"uri":"api\/tags\/create","methods":["GET","HEAD"]},"api::tags.view":{"uri":"api\/tags\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::tags.related":{"uri":"api\/tags\/{id}\/related","methods":["GET","HEAD"],"parameters":["id"]},"api::tags.store":{"uri":"api\/tags\/{id?}","methods":["POST"],"parameters":["id"]},"api::tags.delete":{"uri":"api\/tags\/{id}","methods":["DELETE"],"parameters":["id"]},"api::games.index":{"uri":"api\/games","methods":["GET","HEAD"]},"api::games.create":{"uri":"api\/games\/create","methods":["GET","HEAD"]},"api::games.view":{"uri":"api\/games\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::games.related":{"uri":"api\/games\/{id}\/related","methods":["GET","HEAD"],"parameters":["id"]},"api::games.store":{"uri":"api\/games\/{id?}","methods":["POST"],"parameters":["id"]},"api::games.delete":{"uri":"api\/games\/{id}","methods":["DELETE"],"parameters":["id"]},"api::entries.create":{"uri":"api\/entries\/create","methods":["POST"]},"api::entries.index":{"uri":"api\/entries","methods":["GET","HEAD"]},"api::entries.autocomplete":{"uri":"api\/entries\/autocomplete","methods":["GET","HEAD"]},"api::entries.suggest":{"uri":"api\/entries\/suggest","methods":["GET","HEAD"]},"api::entries.view":{"uri":"api\/entries\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::entries.book":{"uri":"api\/entries\/book","methods":["POST"]},"api::entries.fresh":{"uri":"api\/entries\/{id}\/fresh","methods":["GET","HEAD"],"parameters":["id"]},"api::entries.ping":{"uri":"api\/entries\/{id}\/ping\/{token}","methods":["POST"],"parameters":["id","token"]},"api::entries.access":{"uri":"api\/entries\/{id}\/access\/{token}","methods":["POST"],"parameters":["id","token"]},"api::entries.force":{"uri":"api\/entries\/{id}\/force\/{token}","methods":["POST"],"parameters":["id","token"]},"api::entries.report":{"uri":"api\/entries\/{id}\/report","methods":["POST"],"parameters":["id"]},"api::entries.store":{"uri":"api\/entries\/{id?}","methods":["POST"],"parameters":["id"]},"api::entries.transaction":{"uri":"api\/entries\/{id}\/tr","methods":["POST"],"parameters":["id"]},"api::entries.delete":{"uri":"api\/entries\/{id}","methods":["DELETE"],"parameters":["id"]},"api::republish.entries":{"uri":"api\/republish\/entries","methods":["GET","HEAD"]},"api::republish.popular-entries":{"uri":"api\/republish\/popular-entries","methods":["GET","HEAD"]},"api::reports.count":{"uri":"api\/reports\/count","methods":["GET","HEAD"]},"api::reports.delete":{"uri":"api\/reports\/{id}","methods":["DELETE"],"parameters":["id"]},"api::schedule.index":{"uri":"api\/schedule","methods":["GET","HEAD"]},"api::schedule.entry":{"uri":"api\/schedule\/entries\/{id}","methods":["POST"],"parameters":["id"]},"api::schedule.slots.store":{"uri":"api\/schedule\/slots","methods":["POST"]},"api::schedule.slots.delete":{"uri":"api\/schedule\/slots\/{id}","methods":["DELETE"],"parameters":["id"]},"api::files.index":{"uri":"api\/files","methods":["GET","HEAD"]},"api::files.create":{"uri":"api\/files\/create","methods":["GET","HEAD"]},"api::files.view":{"uri":"api\/files\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::files.replace":{"uri":"api\/files\/{id}\/replace","methods":["POST"],"parameters":["id"]},"api::files.store-comment":{"uri":"api\/files\/comments\/{id?}","methods":["POST"],"parameters":["id"]},"api::files.store-entry":{"uri":"api\/files\/entries\/{id?}","methods":["POST"],"parameters":["id"]},"api::files.store-avatar":{"uri":"api\/files\/avatars\/{id?}","methods":["POST"],"parameters":["id"]},"api::files.store":{"uri":"api\/files\/{id?}","methods":["POST"],"parameters":["id"]},"api::files.delete":{"uri":"api\/files\/{id}","methods":["DELETE"],"parameters":["id"]},"api::embeds.view":{"uri":"api\/embeds\/{hash}","methods":["GET","HEAD"],"parameters":["hash"]},"api::embeds.store":{"uri":"api\/embeds\/{id?}","methods":["POST"],"parameters":["id"]},"api::comments.index":{"uri":"api\/comments","methods":["GET","HEAD"]},"api::comments.view":{"uri":"api\/comments\/{token}","methods":["GET","HEAD"],"parameters":["token"]},"api::comments.preview":{"uri":"api\/comments\/preview","methods":["POST"]},"api::comments.store":{"uri":"api\/comments\/{id}","methods":["POST"],"parameters":["id"]},"api::comments.vote":{"uri":"api\/comments\/{id}\/vote","methods":["POST"],"parameters":["id"]},"api::comments.state":{"uri":"api\/comments\/{id}\/state","methods":["POST"],"parameters":["id"]},"api::comments.collapse":{"uri":"api\/comments\/{id}\/collapse","methods":["POST"],"parameters":["id"]},"api::comments.lock":{"uri":"api\/comments\/{id}\/lock","methods":["POST"],"parameters":["id"]},"api::comments.flag":{"uri":"api\/comments\/{id}\/flag","methods":["POST"],"parameters":["id"]},"api::comments.report":{"uri":"api\/comments\/{id}\/report","methods":["POST"],"parameters":["id"]},"api::comments.delete":{"uri":"api\/comments\/{id}","methods":["DELETE"],"parameters":["id"]},"api::topics.delete":{"uri":"api\/topics\/{id}","methods":["DELETE"],"parameters":["id"]},"api::threads.comments":{"uri":"api\/threads\/{id}\/comments","methods":["GET","HEAD"],"parameters":["id"]},"api::threads.comment":{"uri":"api\/threads\/{id}\/comments","methods":["POST"],"parameters":["id"]},"api::threads.subscribe":{"uri":"api\/threads\/{id}\/subscribe","methods":["POST"],"parameters":["id"]},"api::threads.lock":{"uri":"api\/threads\/{id}\/lock","methods":["POST"],"parameters":["id"]},"api::links.index":{"uri":"api\/links","methods":["GET","HEAD"]},"api::links.store":{"uri":"api\/links","methods":["POST"]},"api::links.update":{"uri":"api\/links\/{id}","methods":["POST"],"parameters":["id"]},"api::links.delete":{"uri":"api\/links\/{id}","methods":["DELETE"],"parameters":["id"]},"api::ads.index":{"uri":"api\/ads","methods":["GET","HEAD"]},"api::ads.store":{"uri":"api\/ads","methods":["POST"]},"api::ads.update":{"uri":"api\/ads\/{id}","methods":["POST"],"parameters":["id"]},"api::ads.delete":{"uri":"api\/ads\/{id}","methods":["DELETE"],"parameters":["id"]},"api::ai.process":{"uri":"api\/ai\/process","methods":["POST"]},"api::ai.context":{"uri":"api\/ai\/context","methods":["POST"]},"api::workflows.index":{"uri":"api\/workflows","methods":["GET","HEAD"]},"api::workflows.store":{"uri":"api\/workflows","methods":["POST"]},"api::workflows.steps.store":{"uri":"api\/workflows\/{workflow}\/steps","methods":["POST"],"parameters":["workflow"],"bindings":{"workflow":"id"}},"api::workflows.steps.reorder":{"uri":"api\/workflows\/{workflow}\/steps\/reorder","methods":["POST"],"parameters":["workflow"],"bindings":{"workflow":"id"}},"api::workflows.steps.update":{"uri":"api\/workflows\/{workflow}\/steps\/{step}","methods":["POST"],"parameters":["workflow","step"],"bindings":{"workflow":"id","step":"id"}},"api::workflows.steps.delete":{"uri":"api\/workflows\/{workflow}\/steps\/{step}","methods":["DELETE"],"parameters":["workflow","step"],"bindings":{"workflow":"id","step":"id"}},"api::workflows.schedules.store":{"uri":"api\/workflows\/{workflow}\/schedules","methods":["POST"],"parameters":["workflow"],"bindings":{"workflow":"id"}},"api::workflows.schedules.update":{"uri":"api\/workflows\/{workflow}\/schedules\/{schedule}","methods":["POST"],"parameters":["workflow","schedule"],"bindings":{"workflow":"id","schedule":"id"}},"api::workflows.schedules.delete":{"uri":"api\/workflows\/{workflow}\/schedules\/{schedule}","methods":["DELETE"],"parameters":["workflow","schedule"],"bindings":{"workflow":"id","schedule":"id"}},"api::workflows.update":{"uri":"api\/workflows\/{id}","methods":["POST"],"parameters":["id"]},"api::workflows.delete":{"uri":"api\/workflows\/{id}","methods":["DELETE"],"parameters":["id"]},"api::workflow-runs.index":{"uri":"api\/workflow-runs","methods":["GET","HEAD"]},"api::workflow-runs.show":{"uri":"api\/workflow-runs\/{id}","methods":["GET","HEAD"],"parameters":["id"]},"api::workflow-runs.cancel":{"uri":"api\/workflow-runs\/{id}\/cancel","methods":["POST"],"parameters":["id"]},"api::workflow-actions.index":{"uri":"api\/workflow-actions","methods":["GET","HEAD"]},"api::workflow-actions.store":{"uri":"api\/workflow-actions","methods":["POST"]},"api::workflow-actions.update":{"uri":"api\/workflow-actions\/{id}","methods":["POST"],"parameters":["id"]},"api::rss.index":{"uri":"api\/rss","methods":["GET","HEAD"]},"api::rss.store":{"uri":"api\/rss","methods":["POST"]},"api::rss.assign":{"uri":"api\/rss\/{id}\/assign","methods":["POST"],"parameters":["id"]},"api::rss.delete":{"uri":"api\/rss\/{id}","methods":["DELETE"],"parameters":["id"]},"common::auth.csrf":{"uri":"auth\/csrf-cookie","methods":["GET","HEAD"]},"common::auth.logout":{"uri":"auth\/logout","methods":["POST"]},"common::auth.verify":{"uri":"auth\/verify\/{id}\/{hash}","methods":["GET","HEAD"],"parameters":["id","hash"]},"common::auth.":{"uri":"auth\/login","methods":["GET","HEAD"]},"common::auth.login":{"uri":"auth\/login","methods":["POST"]},"common::auth.recover":{"uri":"auth\/recover","methods":["POST"]},"common::auth.reset":{"uri":"auth\/reset","methods":["GET","HEAD"]},"common::auth.store":{"uri":"auth\/reset","methods":["POST"]},"common::auth.register":{"uri":"auth\/register","methods":["POST"]},"common::oauth.provider":{"uri":"oauth\/{provider}","methods":["GET","HEAD"],"parameters":["provider"]},"common::oauth.connect":{"uri":"oauth\/{provider}\/connect","methods":["GET","HEAD"],"parameters":["provider"]},"common::oauth.register":{"uri":"oauth\/{provider}\/register","methods":["GET","HEAD"],"parameters":["provider"]},"common::oauth.store":{"uri":"oauth\/register","methods":["POST"]},"common::oauth.deactivate":{"uri":"oauth\/deactivate","methods":["POST"]}}};!function(t,e){"object"==typeof exports&&"undefined"!=typeof module?module.exports=e():"function"==typeof define&&define.amd?define(e):(t||self).route=e()}(this,function(){function t(t,e){for(var n=0;n<e.length;n++){var r=e[n];r.enumerable=r.enumerable||!1,r.configurable=!0,"value"in r&&(r.writable=!0),Object.defineProperty(t,u(r.key),r)}}function e(e,n,r){return n&&t(e.prototype,n),r&&t(e,r),Object.defineProperty(e,"prototype",{writable:!1}),e}function n(){return n=Object.assign?Object.assign.bind():function(t){for(var e=1;e<arguments.length;e++){var n=arguments[e];for(var r in n)({}).hasOwnProperty.call(n,r)&&(t[r]=n[r])}return t},n.apply(null,arguments)}function r(t){return r=Object.setPrototypeOf?Object.getPrototypeOf.bind():function(t){return t.__proto__||Object.getPrototypeOf(t)},r(t)}function o(){try{var t=!Boolean.prototype.valueOf.call(Reflect.construct(Boolean,[],function(){}))}catch(t){}return(o=function(){return!!t})()}function i(t,e){return i=Object.setPrototypeOf?Object.setPrototypeOf.bind():function(t,e){return t.__proto__=e,t},i(t,e)}function u(t){var e=function(t){if("object"!=typeof t||!t)return t;var e=t[Symbol.toPrimitive];if(void 0!==e){var n=e.call(t,"string");if("object"!=typeof n)return n;throw new TypeError("@@toPrimitive must return a primitive value.")}return String(t)}(t);return"symbol"==typeof e?e:e+""}function f(t){var e="function"==typeof Map?new Map:void 0;return f=function(t){if(null===t||!function(t){try{return-1!==Function.toString.call(t).indexOf("[native code]")}catch(e){return"function"==typeof t}}(t))return t;if("function"!=typeof t)throw new TypeError("Super expression must either be null or a function");if(void 0!==e){if(e.has(t))return e.get(t);e.set(t,n)}function n(){return function(t,e,n){if(o())return Reflect.construct.apply(null,arguments);var r=[null];r.push.apply(r,e);var u=new(t.bind.apply(t,r));return n&&i(u,n.prototype),u}(t,arguments,r(this).constructor)}return n.prototype=Object.create(t.prototype,{constructor:{value:n,enumerable:!1,writable:!0,configurable:!0}}),i(n,t)},f(t)}const c=String.prototype.replace,l=/%20/g,a={RFC1738:function(t){return c.call(t,l,"+")},RFC3986:function(t){return String(t)}};var s="RFC3986";const p=Object.prototype.hasOwnProperty,y=Array.isArray,d=new WeakMap;var b=function(t,e){return d.set(t,e),t};function v(t){return d.has(t)}var h=function(t){return d.get(t)},m=function(t,e){d.set(t,e)};const g=function(){const t=[];for(let e=0;e<256;++e)t.push("%"+((e<16?"0":"")+e.toString(16)).toUpperCase());return t}(),w=function(t,e){const n=e&&e.plainObjects?Object.create(null):{};for(let e=0;e<t.length;++e)void 0!==t[e]&&(n[e]=t[e]);return n},j=function t(e,n,r){if(!n)return e;if("object"!=typeof n){if(y(e))e.push(n);else{if(!e||"object"!=typeof e)return[e,n];if(v(e)){var o=h(e)+1;e[o]=n,m(e,o)}else(r&&(r.plainObjects||r.allowPrototypes)||!p.call(Object.prototype,n))&&(e[n]=!0)}return e}if(!e||"object"!=typeof e){if(v(n)){for(var i=Object.keys(n),u=r&&r.plainObjects?{__proto__:null,0:e}:{0:e},f=0;f<i.length;f++)u[parseInt(i[f],10)+1]=n[i[f]];return b(u,h(n)+1)}return[e].concat(n)}let c=e;return y(e)&&!y(n)&&(c=w(e,r)),y(e)&&y(n)?(n.forEach(function(n,o){if(p.call(e,o)){const i=e[o];i&&"object"==typeof i&&n&&"object"==typeof n?e[o]=t(i,n,r):e.push(n)}else e[o]=n}),e):Object.keys(n).reduce(function(e,o){const i=n[o];return e[o]=p.call(e,o)?t(e[o],i,r):i,e},c)},O=1024,E=function(t,e,n,r){if(v(t)){var o=h(t)+1;return t[o]=e,m(t,o),t}var i=[].concat(t,e);return i.length>n?b(w(i,{plainObjects:r}),i.length-1):i},T=function(t,e){if(y(t)){const n=[];for(let r=0;r<t.length;r+=1)n.push(e(t[r]));return n}return e(t)},R=Object.prototype.hasOwnProperty,k={brackets:function(t){return t+"[]"},comma:"comma",indices:function(t,e){return t+"["+e+"]"},repeat:function(t){return t}},S=Array.isArray,I=Array.prototype.push,A=function(t,e){I.apply(t,S(e)?e:[e])},D=Date.prototype.toISOString,$={addQueryPrefix:!1,allowDots:!1,allowEmptyArrays:!1,arrayFormat:"indices",charset:"utf-8",charsetSentinel:!1,delimiter:"&",encode:!0,encodeDotInKeys:!1,encoder:function(t,e,n,r,o){if(0===t.length)return t;let i=t;if("symbol"==typeof t?i=Symbol.prototype.toString.call(t):"string"!=typeof t&&(i=String(t)),"iso-8859-1"===n)return escape(i).replace(/%u[0-9a-f]{4}/gi,function(t){return"%26%23"+parseInt(t.slice(2),16)+"%3B"});let u="";for(let t=0;t<i.length;t+=O){const e=i.length>=O?i.slice(t,t+O):i,n=[];for(let t=0;t<e.length;++t){let r=e.charCodeAt(t);45===r||46===r||95===r||126===r||r>=48&&r<=57||r>=65&&r<=90||r>=97&&r<=122||"RFC1738"===o&&(40===r||41===r)?n[n.length]=e.charAt(t):r<128?n[n.length]=g[r]:r<2048?n[n.length]=g[192|r>>6]+g[128|63&r]:r<55296||r>=57344?n[n.length]=g[224|r>>12]+g[128|r>>6&63]+g[128|63&r]:(t+=1,r=65536+((1023&r)<<10|1023&e.charCodeAt(t)),n[n.length]=g[240|r>>18]+g[128|r>>12&63]+g[128|r>>6&63]+g[128|63&r])}u+=n.join("")}return u},encodeValuesOnly:!1,format:s,formatter:a[s],indices:!1,serializeDate:function(t){return D.call(t)},skipNulls:!1,strictNullHandling:!1},N={},_=function(t,e,n,r,o,i,u,f,c,l,a,s,p,y,d,b,v,h){let m=t,g=h,w=0,j=!1;for(;void 0!==(g=g.get(N))&&!j;){const e=g.get(t);if(w+=1,void 0!==e){if(e===w)throw new RangeError("Cyclic object value");j=!0}void 0===g.get(N)&&(w=0)}if("function"==typeof l?m=l(e,m):m instanceof Date?m=p(m):"comma"===n&&S(m)&&(m=T(m,function(t){return t instanceof Date?p(t):t})),null===m){if(i)return c&&!b?c(e,$.encoder,v,"key",y):e;m=""}if("string"==typeof(O=m)||"number"==typeof O||"boolean"==typeof O||"symbol"==typeof O||"bigint"==typeof O||function(t){return!(!t||"object"!=typeof t||!(t.constructor&&t.constructor.isBuffer&&t.constructor.isBuffer(t)))}(m))return c?[d(b?e:c(e,$.encoder,v,"key",y))+"="+d(c(m,$.encoder,v,"value",y))]:[d(e)+"="+d(String(m))];var O;const E=[];if(void 0===m)return E;let R;if("comma"===n&&S(m))b&&c&&(m=T(m,c)),R=[{value:m.length>0?m.join(",")||null:void 0}];else if(S(l))R=l;else{const t=Object.keys(m);R=a?t.sort(a):t}const k=f?e.replace(/\./g,"%2E"):e,I=r&&S(m)&&1===m.length?k+"[]":k;if(o&&S(m)&&0===m.length)return I+"[]";for(let e=0;e<R.length;++e){const g=R[e],j="object"==typeof g&&void 0!==g.value?g.value:m[g];if(u&&null===j)continue;const O=s&&f?g.replace(/\./g,"%2E"):g,T=S(m)?"function"==typeof n?n(I,O):I:I+(s?"."+O:"["+O+"]");h.set(t,w);const k=new WeakMap;k.set(N,h),A(E,_(j,T,n,r,o,i,u,f,"comma"===n&&b&&S(m)?null:c,l,a,s,p,y,d,b,v,k))}return E},x=Object.prototype.hasOwnProperty,C=Array.isArray,P={allowDots:!1,allowEmptyArrays:!1,allowPrototypes:!1,allowSparse:!1,arrayLimit:20,charset:"utf-8",charsetSentinel:!1,comma:!1,decodeDotInKeys:!1,decoder:function(t,e,n){const r=t.replace(/\+/g," ");if("iso-8859-1"===n)return r.replace(/%[0-9a-f]{2}/gi,unescape);try{return decodeURIComponent(r)}catch(t){return r}},delimiter:"&",depth:5,duplicates:"combine",ignoreQueryPrefix:!1,interpretNumericEntities:!1,parameterLimit:1e3,parseArrays:!0,plainObjects:!1,strictNullHandling:!1},F=function(t){return t.replace(/&#(\d+);/g,function(t,e){return String.fromCharCode(parseInt(e,10))})},U=function(t,e){return t&&"string"==typeof t&&e.comma&&t.indexOf(",")>-1?t.split(","):t},q=function(t,e,n,r){if(!t)return;const o=n.allowDots?t.replace(/\.([^.[]+)/g,"[$1]"):t,i=/(\[[^[\]]*])/g;let u=n.depth>0&&/(\[[^[\]]*])/.exec(o);const f=u?o.slice(0,u.index):o,c=[];if(f){if(!n.plainObjects&&x.call(Object.prototype,f)&&!n.allowPrototypes)return;c.push(f)}let l=0;for(;n.depth>0&&null!==(u=i.exec(o))&&l<n.depth;){if(l+=1,!n.plainObjects&&x.call(Object.prototype,u[1].slice(1,-1))&&!n.allowPrototypes)return;c.push(u[1])}return u&&c.push("["+o.slice(u.index)+"]"),function(t,e,n,r){let o=r?e:U(e,n);for(let e=t.length-1;e>=0;--e){let r;const i=t[e];if("[]"===i&&n.parseArrays)r=v(o)?o:n.allowEmptyArrays&&(""===o||n.strictNullHandling&&null===o)?[]:E([],o,n.arrayLimit,n.plainObjects);else{r=n.plainObjects?Object.create(null):{};const t="["===i.charAt(0)&&"]"===i.charAt(i.length-1)?i.slice(1,-1):i,e=n.decodeDotInKeys?t.replace(/%2E/g,"."):t,u=parseInt(e,10);n.parseArrays||""!==e?!isNaN(u)&&i!==e&&String(u)===e&&u>=0&&n.parseArrays&&u<=n.arrayLimit?(r=[],r[u]=o):"__proto__"!==e&&(r[e]=o):r={0:o}}o=r}return o}(c,e,n,r)};function K(t,e){const n=function(t){if(!t)return P;if(void 0!==t.allowEmptyArrays&&"boolean"!=typeof t.allowEmptyArrays)throw new TypeError("`allowEmptyArrays` option can only be `true` or `false`, when provided");if(void 0!==t.decodeDotInKeys&&"boolean"!=typeof t.decodeDotInKeys)throw new TypeError("`decodeDotInKeys` option can only be `true` or `false`, when provided");if(null!=t.decoder&&"function"!=typeof t.decoder)throw new TypeError("Decoder has to be a function.");if(void 0!==t.charset&&"utf-8"!==t.charset&&"iso-8859-1"!==t.charset)throw new TypeError("The charset option must be either utf-8, iso-8859-1, or undefined");const e=void 0===t.charset?P.charset:t.charset,n=void 0===t.duplicates?P.duplicates:t.duplicates;if("combine"!==n&&"first"!==n&&"last"!==n)throw new TypeError("The duplicates option must be either combine, first, or last");return{allowDots:void 0===t.allowDots?!0===t.decodeDotInKeys||P.allowDots:!!t.allowDots,allowEmptyArrays:"boolean"==typeof t.allowEmptyArrays?!!t.allowEmptyArrays:P.allowEmptyArrays,allowPrototypes:"boolean"==typeof t.allowPrototypes?t.allowPrototypes:P.allowPrototypes,allowSparse:"boolean"==typeof t.allowSparse?t.allowSparse:P.allowSparse,arrayLimit:"number"==typeof t.arrayLimit?t.arrayLimit:P.arrayLimit,charset:e,charsetSentinel:"boolean"==typeof t.charsetSentinel?t.charsetSentinel:P.charsetSentinel,comma:"boolean"==typeof t.comma?t.comma:P.comma,decodeDotInKeys:"boolean"==typeof t.decodeDotInKeys?t.decodeDotInKeys:P.decodeDotInKeys,decoder:"function"==typeof t.decoder?t.decoder:P.decoder,delimiter:"string"==typeof t.delimiter||(r=t.delimiter,"[object RegExp]"===Object.prototype.toString.call(r))?t.delimiter:P.delimiter,depth:"number"==typeof t.depth||!1===t.depth?+t.depth:P.depth,duplicates:n,ignoreQueryPrefix:!0===t.ignoreQueryPrefix,interpretNumericEntities:"boolean"==typeof t.interpretNumericEntities?t.interpretNumericEntities:P.interpretNumericEntities,parameterLimit:"number"==typeof t.parameterLimit?t.parameterLimit:P.parameterLimit,parseArrays:!1!==t.parseArrays,plainObjects:"boolean"==typeof t.plainObjects?t.plainObjects:P.plainObjects,strictNullHandling:"boolean"==typeof t.strictNullHandling?t.strictNullHandling:P.strictNullHandling};var r}(e);if(""===t||null==t)return n.plainObjects?Object.create(null):{};const r="string"==typeof t?function(t,e){const n={__proto__:null},r=(e.ignoreQueryPrefix?t.replace(/^\?/,""):t).split(e.delimiter,Infinity===e.parameterLimit?void 0:e.parameterLimit);let o,i=-1,u=e.charset;if(e.charsetSentinel)for(o=0;o<r.length;++o)0===r[o].indexOf("utf8=")&&("utf8=%E2%9C%93"===r[o]?u="utf-8":"utf8=%26%2310003%3B"===r[o]&&(u="iso-8859-1"),i=o,o=r.length);for(o=0;o<r.length;++o){if(o===i)continue;const t=r[o],f=t.indexOf("]="),c=-1===f?t.indexOf("="):f+1;let l,a;-1===c?(l=e.decoder(t,P.decoder,u,"key"),a=e.strictNullHandling?null:""):(l=e.decoder(t.slice(0,c),P.decoder,u,"key"),a=T(U(t.slice(c+1),e),function(t){return e.decoder(t,P.decoder,u,"value")})),a&&e.interpretNumericEntities&&"iso-8859-1"===u&&(a=F(a)),t.indexOf("[]=")>-1&&(a=C(a)?[a]:a);const s=x.call(n,l);s&&"combine"===e.duplicates?n[l]=E(n[l],a,e.arrayLimit,e.plainObjects):s&&"last"!==e.duplicates||(n[l]=a)}return n}(t,n):t;let o=n.plainObjects?Object.create(null):{};const i=Object.keys(r);for(let e=0;e<i.length;++e){const u=i[e],f=q(u,r[u],n,"string"==typeof t);o=j(o,f,n)}return!0===n.allowSparse?o:function(t){const e=[{obj:{o:t},prop:"o"}],n=[];for(let t=0;t<e.length;++t){const r=e[t],o=r.obj[r.prop],i=Object.keys(o);for(let t=0;t<i.length;++t){const r=i[t],u=o[r];"object"==typeof u&&null!==u&&-1===n.indexOf(u)&&(e.push({obj:o,prop:r}),n.push(u))}}return function(t){for(;t.length>1;){const e=t.pop(),n=e.obj[e.prop];if(y(n)){const t=[];for(let e=0;e<n.length;++e)void 0!==n[e]&&t.push(n[e]);e.obj[e.prop]=t}}}(e),t}(o)}var Z=/*#__PURE__*/function(){function t(t,e,n){var r,o;this.name=t,this.definition=e,this.bindings=null!=(r=e.bindings)?r:{},this.wheres=null!=(o=e.wheres)?o:{},this.config=n}var n=t.prototype;return n.matchesUrl=function(t){var e,n=this;if(!this.definition.methods.includes("GET"))return!1;var r=this.template.replace(/[.*+$()[\]]/g,"\\$&").replace(/(\/?){([^}?]*)(\??)}/g,function(t,e,r,o){var i,u="(?<"+r+">"+((null==(i=n.wheres[r])?void 0:i.replace(/(^\^)|(\$$)/g,""))||"[^/?]+")+")";return o?"("+e+u+")?":""+e+u}).replace(/^\w+:\/\//,""),o=t.replace(/^\w+:\/\//,"").split("?"),i=o[0],u=o[1],f=null!=(e=new RegExp("^"+r+"/?$").exec(i))?e:new RegExp("^"+r+"/?$").exec(decodeURI(i));if(f){for(var c in f.groups)f.groups[c]="string"==typeof f.groups[c]?decodeURIComponent(f.groups[c]):f.groups[c];return{params:f.groups,query:K(u)}}return!1},n.compile=function(t){var e=this;return this.parameterSegments.length?this.template.replace(/{([^}?]+)(\??)}/g,function(n,r,o){var i,u;if(!o&&[null,void 0].includes(t[r]))throw new Error("Ziggy error: '"+r+"' parameter is required for route '"+e.name+"'.");if(e.wheres[r]&&!new RegExp("^"+(o?"("+e.wheres[r]+")?":e.wheres[r])+"$").test(null!=(u=t[r])?u:""))throw new Error("Ziggy error: '"+r+"' parameter '"+t[r]+"' does not match required format '"+e.wheres[r]+"' for route '"+e.name+"'.");return encodeURI(null!=(i=t[r])?i:"").replace(/%7C/g,"|").replace(/%25/g,"%").replace(/\$/g,"%24")}).replace(this.config.absolute?/(\.[^/]+?)(\/\/)/:/(^)(\/\/)/,"$1/").replace(/\/+$/,""):this.template},e(t,[{key:"template",get:function(){var t=(this.origin+"/"+this.definition.uri).replace(/\/+$/,"");return""===t?"/":t}},{key:"origin",get:function(){return this.config.absolute?this.definition.domain?""+this.config.url.match(/^\w+:\/\//)[0]+this.definition.domain+(this.config.port?":"+this.config.port:""):this.config.url:""}},{key:"parameterSegments",get:function(){var t,e;return null!=(t=null==(e=this.template.match(/{[^}?]+\??}/g))?void 0:e.map(function(t){return{name:t.replace(/{|\??}/g,""),required:!/\?}$/.test(t)}}))?t:[]}}])}(),B=/*#__PURE__*/function(t){function r(e,r,o,i){var u;if(void 0===o&&(o=!0),(u=t.call(this)||this).t=null!=i?i:"undefined"!=typeof Ziggy?Ziggy:null==globalThis?void 0:globalThis.Ziggy,!u.t&&"undefined"!=typeof document&&document.getElementById("ziggy-routes-json")&&(globalThis.Ziggy=JSON.parse(document.getElementById("ziggy-routes-json").textContent),u.t=globalThis.Ziggy),u.t=n({},u.t,{absolute:o}),e){if(!u.t.routes[e])throw new Error("Ziggy error: route '"+e+"' is not in the route list.");u.i=new Z(e,u.t.routes[e],u.t),u.u=u.l(r)}return u}var o,u;u=t,(o=r).prototype=Object.create(u.prototype),o.prototype.constructor=o,i(o,u);var f=r.prototype;return f.toString=function(){var t=this,e=Object.keys(this.u).filter(function(e){return!t.i.parameterSegments.some(function(t){return t.name===e})}).filter(function(t){return"_query"!==t}).reduce(function(e,r){var o;return n({},e,((o={})[r]=t.u[r],o))},{});return this.i.compile(this.u)+function(t,e){let n=t;const r=function(t){if(!t)return $;if(void 0!==t.allowEmptyArrays&&"boolean"!=typeof t.allowEmptyArrays)throw new TypeError("`allowEmptyArrays` option can only be `true` or `false`, when provided");if(void 0!==t.encodeDotInKeys&&"boolean"!=typeof t.encodeDotInKeys)throw new TypeError("`encodeDotInKeys` option can only be `true` or `false`, when provided");if(null!=t.encoder&&"function"!=typeof t.encoder)throw new TypeError("Encoder has to be a function.");const e=t.charset||$.charset;if(void 0!==t.charset&&"utf-8"!==t.charset&&"iso-8859-1"!==t.charset)throw new TypeError("The charset option must be either utf-8, iso-8859-1, or undefined");let n=s;if(void 0!==t.format){if(!R.call(a,t.format))throw new TypeError("Unknown format option provided.");n=t.format}const r=a[n];let o,i=$.filter;if(("function"==typeof t.filter||S(t.filter))&&(i=t.filter),o=t.arrayFormat in k?t.arrayFormat:"indices"in t?t.indices?"indices":"repeat":$.arrayFormat,"commaRoundTrip"in t&&"boolean"!=typeof t.commaRoundTrip)throw new TypeError("`commaRoundTrip` must be a boolean, or absent");return{addQueryPrefix:"boolean"==typeof t.addQueryPrefix?t.addQueryPrefix:$.addQueryPrefix,allowDots:void 0===t.allowDots?!0===t.encodeDotInKeys||$.allowDots:!!t.allowDots,allowEmptyArrays:"boolean"==typeof t.allowEmptyArrays?!!t.allowEmptyArrays:$.allowEmptyArrays,arrayFormat:o,charset:e,charsetSentinel:"boolean"==typeof t.charsetSentinel?t.charsetSentinel:$.charsetSentinel,commaRoundTrip:t.commaRoundTrip,delimiter:void 0===t.delimiter?$.delimiter:t.delimiter,encode:"boolean"==typeof t.encode?t.encode:$.encode,encodeDotInKeys:"boolean"==typeof t.encodeDotInKeys?t.encodeDotInKeys:$.encodeDotInKeys,encoder:"function"==typeof t.encoder?t.encoder:$.encoder,encodeValuesOnly:"boolean"==typeof t.encodeValuesOnly?t.encodeValuesOnly:$.encodeValuesOnly,filter:i,format:n,formatter:r,serializeDate:"function"==typeof t.serializeDate?t.serializeDate:$.serializeDate,skipNulls:"boolean"==typeof t.skipNulls?t.skipNulls:$.skipNulls,sort:"function"==typeof t.sort?t.sort:null,strictNullHandling:"boolean"==typeof t.strictNullHandling?t.strictNullHandling:$.strictNullHandling}}(e);let o,i;"function"==typeof r.filter?(i=r.filter,n=i("",n)):S(r.filter)&&(i=r.filter,o=i);const u=[];if("object"!=typeof n||null===n)return"";const f=k[r.arrayFormat],c="comma"===f&&r.commaRoundTrip;o||(o=Object.keys(n)),r.sort&&o.sort(r.sort);const l=new WeakMap;for(let t=0;t<o.length;++t){const e=o[t];r.skipNulls&&null===n[e]||A(u,_(n[e],e,f,c,r.allowEmptyArrays,r.strictNullHandling,r.skipNulls,r.encodeDotInKeys,r.encode?r.encoder:null,r.filter,r.sort,r.allowDots,r.serializeDate,r.format,r.formatter,r.encodeValuesOnly,r.charset,l))}const p=u.join(r.delimiter);let y=!0===r.addQueryPrefix?"?":"";return r.charsetSentinel&&(y+="iso-8859-1"===r.charset?"utf8=%26%2310003%3B&":"utf8=%E2%9C%93&"),p.length>0?y+p:""}(n({},e,this.u._query),{addQueryPrefix:!0,arrayFormat:"indices",encodeValuesOnly:!0,skipNulls:!0,encoder:function(t,e){return"boolean"==typeof t?Number(t):e(t)}})},f.p=function(t){var e=this;t?this.t.absolute&&t.startsWith("/")&&(t=this.v().host+t):t=this.h();var r={},o=Object.entries(this.t.routes).find(function(n){return r=new Z(n[0],n[1],e.t).matchesUrl(t)})||[void 0,void 0];return n({name:o[0]},r,{route:o[1]})},f.h=function(){var t=this.v(),e=t.pathname,n=t.search;return(this.t.absolute?t.host+e:e.replace(this.t.url.replace(/^\w*:\/\/[^/]+/,""),"").replace(/^\/+/,"/"))+n},f.current=function(t,e){var r=this.p(),o=r.name,i=r.params,u=r.query,f=r.route;if(!t)return o;var c=new RegExp("^"+t.replace(/\./g,"\\.").replace(/\*/g,".*")+"$").test(o);if([null,void 0].includes(e)||!c)return c;var l=new Z(o,f,this.t);e=this.l(e,l);var a=n({},i,u);if(Object.values(e).every(function(t){return!t})&&!Object.values(a).some(function(t){return void 0!==t}))return!0;var s=function(t,e){return Object.entries(t).every(function(t){var n=t[0],r=t[1];return Array.isArray(r)&&Array.isArray(e[n])?r.every(function(t){return e[n].includes(t)||e[n].includes(decodeURIComponent(t))}):"object"==typeof r&&"object"==typeof e[n]&&null!==r&&null!==e[n]?s(r,e[n]):e[n]==r||e[n]==decodeURIComponent(r)})};return s(e,a)},f.v=function(){var t,e,n,r,o,i,u="undefined"!=typeof window?window.location:{},f=u.host,c=u.pathname,l=u.search;return{host:null!=(t=null==(e=this.t.location)?void 0:e.host)?t:void 0===f?"":f,pathname:null!=(n=null==(r=this.t.location)?void 0:r.pathname)?n:void 0===c?"":c,search:null!=(o=null==(i=this.t.location)?void 0:i.search)?o:void 0===l?"":l}},f.has=function(t){return this.t.routes.hasOwnProperty(t)},f.l=function(t,e){var r=this;void 0===t&&(t={}),void 0===e&&(e=this.i),null!=t||(t={}),t=["string","number"].includes(typeof t)?[t]:t;var o=e.parameterSegments.filter(function(t){return!r.t.defaults[t.name]});if(Array.isArray(t))t=t.reduce(function(t,e,r){var i,u;return n({},t,o[r]?((i={})[o[r].name]=e,i):"object"==typeof e?e:((u={})[e]="",u))},{});else if(1===o.length&&!t.hasOwnProperty(o[0].name)&&(t.hasOwnProperty(Object.values(e.bindings)[0])||t.hasOwnProperty("id"))){var i;(i={})[o[0].name]=t,t=i}return n({},this.m(e),this.j(t,e))},f.m=function(t){var e=this;return t.parameterSegments.filter(function(t){return e.t.defaults[t.name]}).reduce(function(t,r,o){var i,u=r.name;return n({},t,((i={})[u]=e.t.defaults[u],i))},{})},f.j=function(t,e){var r=e.bindings,o=e.parameterSegments;return Object.entries(t).reduce(function(t,e){var i,u,f=e[0],c=e[1];if(!c||"object"!=typeof c||Array.isArray(c)||!o.some(function(t){return t.name===f}))return n({},t,((u={})[f]=c,u));var l=c.hasOwnProperty(r[f])?r[f]:c.hasOwnProperty("id")?"id":void 0;if(void 0===l)throw new Error("Ziggy error: object passed as '"+f+"' parameter is missing route model binding key '"+r[f]+"'.");return n({},t,((i={})[f]=c[l],i))},{})},f.valueOf=function(){return this.toString()},e(r,[{key:"params",get:function(){var t=this.p();return n({},t.params,t.query)}},{key:"routeParams",get:function(){return this.p().params}},{key:"queryParams",get:function(){return this.p().query}}])}(/*#__PURE__*/f(String));return function(t,e,n,r){var o=new B(t,e,n,r);return t?o.toString():o}});
+</script>
+  <script>
+          if (localStorage.appearance == 2 || (localStorage.appearance === 0 && window.matchMedia(
+          '(prefers-color-scheme: dark)').matches)) {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+      </script>
+
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-H1JEL5VDDL"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-H1JEL5VDDL');
+  </script>
+
+  
+      <script>window.yaContextCb = window.yaContextCb || []</script>
+    <script src="https://yandex.ru/ads/system/context.js" async></script>
+    
+  
+  </head>
+
+<body
+  class="flex flex-col flex-grow min-h-screen pt-20 sm:pt-15 font-body antialiased bg-gray-950 sm:bg-gray-50 sm:dark:bg-gray-900 text-gray-800 dark:text-gray-400 transition-all"
+>
+  
+  
+        
+  <div
+    id="app"
+    class="flex flex-col flex-grow h-full"
+  >
+              
+          <div>
+        <div data-sx-header>
+  <div class="fixed top-0 z-20 flex-col hidden w-full shadow-md SxHeader sm:flex h-15 bg-gray-950">
+  <div class="w-full h-full max-w-6xl mx-auto">
+    <nav class="flex justify-between h-full px-2 text-gray-300">
+      <div class="flex items-center justify-start text-xsm">
+        <a
+          class="flex items-center font-bold text-white uppercase"
+          href="/"
+          title="Shazoo"
+        >
+          <svg fill="currentColor" class="icon w-24 h-10" alt="Shazoo"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#custom-shazoo"></use></svg>        </a>
+
+        <nav class="flex h-full gap-3 px-4">
+                                    <div class="relative flex flex-col items-center group">
+                <a
+                  class="flex items-center h-full px-2 font-bold uppercase transition whitespace-nowrap hover:text-gray-100"
+                  href="/news"
+                >Новости</a>
+                <ul
+                  class="absolute left-0 z-20 hidden w-40 pb-1 text-white bg-gray-700 divide-gray-600 rounded-b shadow group-hover:block top-15"
+                >
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/419/games"
+                      >Игры</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/157/guide"
+                      >Гайды</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/2656/vr"
+                      >VR</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/105/movies"
+                      >Кино</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/3162/tv-series"
+                      >Сериалы</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/590/anime"
+                      >Аниме</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/3738/arts"
+                      >Дизайн и Арт</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/6/gadgets"
+                      >Гаджеты</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/3507/hardware"
+                      >Железо</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/710/science"
+                      >Наука</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/1622/technology"
+                      >IT и Технологии</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/8/other"
+                      >Другое</a></li>
+                                  </ul>
+              </div>
+                                                <div class="relative flex flex-col items-center group">
+                <a
+                  class="flex items-center h-full px-2 font-bold uppercase transition whitespace-nowrap hover:text-gray-100"
+                  href="/platforms"
+                >Платформы</a>
+                <ul
+                  class="absolute left-0 z-20 hidden w-40 pb-1 text-white bg-gray-700 divide-gray-600 rounded-b shadow group-hover:block top-15"
+                >
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/3/pc"
+                      >PC</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/396/ps4"
+                      >PS4</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/3302/ps5"
+                      >PS5</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/2975/xbox-one"
+                      >Xbox One</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/13413/xbox-series-x"
+                      >Xbox Series X</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/7576/nintendo-switch"
+                      >Nintendo Switch</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/796/ios"
+                      >iOS</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/860/android"
+                      >Android</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/platforms/calendar"
+                      >График релизов</a></li>
+                                  </ul>
+              </div>
+                                                <div class="relative flex flex-col items-center group">
+                <a
+                  class="flex items-center h-full px-2 font-bold uppercase transition whitespace-nowrap hover:text-gray-100"
+                  href="/editorial"
+                >Статьи</a>
+                <ul
+                  class="absolute left-0 z-20 hidden w-40 pb-1 text-white bg-gray-700 divide-gray-600 rounded-b shadow group-hover:block top-15"
+                >
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/217/review"
+                      >Обзоры</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/3261/opinion"
+                      >Мнения</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/features"
+                      >Фичеры</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/tags/2534/community-call"
+                      >Community Call</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/hubs"
+                      >Хабы</a></li>
+                                  </ul>
+              </div>
+                                                <div class="relative flex flex-col items-center group">
+                <a
+                  class="flex items-center h-full px-2 font-bold uppercase transition whitespace-nowrap hover:text-gray-100"
+                  href="/discounts"
+                >Больше</a>
+                <ul
+                  class="absolute left-0 z-20 hidden w-40 pb-1 text-white bg-gray-700 divide-gray-600 rounded-b shadow group-hover:block top-15"
+                >
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/discounts"
+                      >Скидки</a></li>
+                                      <li><a
+                        class="block px-4 py-2 hover:bg-gray-800"
+                        href="/gold"
+                      >Shazoo Gold</a></li>
+                                  </ul>
+              </div>
+                                                <a
+                class="flex items-center h-full px-2 font-bold uppercase transition whitespace-nowrap hover:text-gray-100"
+                href="/forums"
+              >Форум</a>
+                      
+                  </nav>
+      </div>
+
+      <div class="flex items-center h-full gap-3">
+        <form
+          class="flex items-center h-full"
+          action="https://shazoo.ru/search"
+          data-header-search-form
+        >
+          <input
+            class="hidden px-2 text-xs placeholder-gray-400 bg-gray-800 border border-gray-600 rounded-md focus:border-gray-700 focus:ring-black focus:ring-opacity-50"
+            type="text"
+            placeholder="Поиск"
+            name="q"
+            data-header-search-input
+            data-header-search-visible
+          />
+          <button
+    class="button button-icon h-full text-gray-400 hover:text-gray-200 focus:text-gray-200" aria-label="Show Search" data-header-action="toggle-search"
+    type="button"
+      >
+    <svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-magnifying-glass"></use></svg>
+  </button>
+        </form>
+
+                          
+        <div class="flex items-center h-full gap-1 text-xsm">
+                      <div class="text-gray-400">
+              18+
+            </div>
+            <a
+              class="px-2 py-4 font-bold uppercase"
+              href="#"
+              data-header-action="login"
+            >Войти</a>
+                  </div>
+
+        <div
+          class="transition duration-100 transform"
+          data-header-scroll-indicator
+        >
+          <button
+    class="button button-icon" aria-label="Toggle Scroll" data-header-action="toggle-scroll"
+    type="button"
+      >
+    <svg fill="currentColor" class="icon w-5 h-5 text-gray-300 transition transform"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-chevron-down"></use></svg>
+  </button>
+        </div>
+      </div>
+    </nav>
+  </div>
+</div>
+  <div
+  class="absolute top-0 z-20 flex flex-col w-full h-20 shadow-md SxHeader sm:hidden bg-gray-950"
+  data-header-mobile
+>
+  <nav class="flex items-center justify-between h-10 px-2 text-gray-300 text-xsm">
+    <a
+      class="py-0.5 text-white"
+      href="/"
+      title="Shazoo"
+      data-header-search-hidden
+    >
+      <svg fill="currentColor" class="icon w-16 h-7" title="Shazoo"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#custom-shazoo"></use></svg>    </a>
+
+    <form
+      class="hidden"
+      action="https://shazoo.ru/search"
+      data-header-search-form
+      data-header-search-visible
+    >
+      <input
+        class="w-full px-2 py-1.5 border border-gray-600 focus:border-gray-700 focus:ring-black bg-gray-800 focus:ring-opacity-50 placeholder-gray-400 rounded-md text-xs"
+        type="text"
+        placeholder="Поиск"
+        name="q"
+        data-header-search-input
+      />
+    </form>
+
+    <div class="flex items-center h-full gap-4">
+      <div class="flex items-center">
+        <button
+    class="button button-icon p-0 pl-2 text-gray-400 hover:text-gray-200 focus:text-gray-200" aria-label="Show Search" data-header-action="toggle-search"
+    type="button"
+      >
+    <svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-magnifying-glass"></use></svg>
+  </button>
+      </div>
+
+                    
+              <div class="text-gray-400">
+          18+
+        </div>
+        <a
+          class="px-2 py-4 font-bold uppercase"
+          href="#"
+          data-header-action="login"
+        >Войти</a>
+          </div>
+  </nav>
+
+  <nav class="flex justify-between h-10 gap-2 bg-gray-800 text-xsm">
+                  <details
+          class="details-menu tight details-global-overlay  flex items-center h-full"
+        >
+          <summary>
+            <div class="flex items-center h-10">
+              <div class="px-2 font-bold text-gray-300 uppercase transition whitespace-nowrap hover:text-gray-100">
+                Новости</div>
+            </div>
+          </summary>
+
+          <details-menu role="menu">
+            <ul class="z-10 w-40 pb-1 bg-gray-700 divide-gray-600 rounded-b shadow-lg text-xsm">
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/news"
+                  >Все Новости</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/419/games"
+                  >Игры</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/1106/ai"
+                  >AI</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/157/guide"
+                  >Гайды</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/2656/vr"
+                  >VR</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/105/movies"
+                  >Кино</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/3162/tv-series"
+                  >Сериалы</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/590/anime"
+                  >Аниме</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/3738/arts"
+                  >Дизайн и Арт</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/6/gadgets"
+                  >Гаджеты</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/3507/hardware"
+                  >Железо</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/710/science"
+                  >Наука</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/1622/technology"
+                  >IT и Технологии</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/8/other"
+                  >Другое</a></li>
+                          </ul>
+          </details-menu>
+        </details>
+                        <details
+          class="details-menu tight details-global-overlay  flex items-center h-full"
+        >
+          <summary>
+            <div class="flex items-center h-10">
+              <div class="px-2 font-bold text-gray-300 uppercase transition whitespace-nowrap hover:text-gray-100">
+                Платформы</div>
+            </div>
+          </summary>
+
+          <details-menu role="menu">
+            <ul class="z-10 w-40 pb-1 bg-gray-700 divide-gray-600 rounded-b shadow-lg text-xsm">
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/platforms"
+                  >График релизов</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/3/pc"
+                  >PC</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/396/ps4"
+                  >PS4</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/3302/ps5"
+                  >PS5</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/2975/xbox-one"
+                  >Xbox One</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/13413/xbox-series-x"
+                  >Xbox Series X</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/7576/nintendo-switch"
+                  >Nintendo Switch</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/796/ios"
+                  >iOS</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/860/android"
+                  >Android</a></li>
+                          </ul>
+          </details-menu>
+        </details>
+                        <details
+          class="details-menu tight details-global-overlay  flex items-center h-full"
+        >
+          <summary>
+            <div class="flex items-center h-10">
+              <div class="px-2 font-bold text-gray-300 uppercase transition whitespace-nowrap hover:text-gray-100">
+                Статьи</div>
+            </div>
+          </summary>
+
+          <details-menu role="menu">
+            <ul class="z-10 w-40 pb-1 bg-gray-700 divide-gray-600 rounded-b shadow-lg text-xsm">
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/editorial"
+                  >Статьи</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/217/review"
+                  >Обзоры</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/3261/opinion"
+                  >Мнения</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/features"
+                  >Фичеры</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/tags/2534/community-call"
+                  >Community Call</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/hubs"
+                  >Хабы</a></li>
+                          </ul>
+          </details-menu>
+        </details>
+                        <details
+          class="details-menu tight details-global-overlay dropdown-menu-se flex items-center h-full"
+        >
+          <summary>
+            <div class="flex items-center h-10">
+              <div class="px-2 font-bold text-gray-300 uppercase transition whitespace-nowrap hover:text-gray-100">
+                Больше</div>
+            </div>
+          </summary>
+
+          <details-menu role="menu">
+            <ul class="z-10 w-40 pb-1 bg-gray-700 divide-gray-600 rounded-b shadow-lg text-xsm">
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/blogs"
+                  >Блоги</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/discounts"
+                  >Скидки</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/forums"
+                  >Форум</a></li>
+                              <li><a
+                    class="block px-2 py-1.5 text-gray-300 hover:text-gray-100 hover:bg-gray-800"
+                    href="/gold"
+                  >Shazoo Gold</a></li>
+                          </ul>
+          </details-menu>
+        </details>
+            </nav>
+</div>
+  <div data-sx-header-controller></div>
+</div>
+        <div data-sx-snackbar></div>
+      </div>
+    
+          <main class="flex flex-col flex-grow max-w-6xl w-full mx-auto z-10 p-2.5 sm:px-7.5 sm:py-6 sm:box-content bg-gray-50 dark:bg-gray-900">
+  <div id="entry-196171" data-sx-entry>
+            <script>
+        window.app.props['entry-196171'] = {"entryId":196171};
+      </script>
+    </div>
+    <article class="grid grid-cols-1 gap-4">
+      <!-- Yandex.RTB R-A-408241-9 -->
+<div id="yandex_rtb_R-A-408241-9"></div>
+<script>
+window.yaContextCb.push(() => {
+    Ya.Context.AdvManager.render({
+        "blockId": "R-A-408241-9",
+        "renderTo": "yandex_rtb_R-A-408241-9"
+    })
+})
+</script>
+    
+    
+      
+      
+      <section class="flex flex-col">
+  
+  <h1 class="sm:max-w-4xl text-xl sm:text-3xl leading-tight font-bold break-words dark:text-gray-300">Microsoft переписала галерею &quot;Фотографий&quot; в Windows 11 с помощью ИИ и отказалась от нативного интерфейса</h1>
+
+      <div class="flex items-center justify-between gap-2 mt-4">
+      <div class="flex items-center gap-2">
+        <div >
+      <a href="https://shazoo.ru/users/Cohen" >
+                    <img src="https://cdn.shazoo.ru/c40x40/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg" srcset="https://cdn.shazoo.ru/c40x40/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg, https://cdn.shazoo.ru/c60x60/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg 1.5x, https://cdn.shazoo.ru/c80x80/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg 2x" width="40" height="40" class="flex-grow-0 rounded" alt="Cohen" />
+                </a>
+  </div>
+
+        <div class="flex flex-col text-xs">
+          <div>
+            <a href="https://shazoo.ru/users/Cohen">Коэн</a>
+                          (<a href="https://twitter.com/weareshazoo">Twitter</a>)
+                      </div>
+                      <time datetime="2026-12-26T17:00:00.000000Z">20:00, 26 декабря 2026</time>
+                  </div>
+      </div>
+
+          </div>
+
+      
+      <div class="mt-4">
+      <figure>
+        <img src="https://cdn.shazoo.ru/c1400x625/896615_Cfhw78x_ms.jpg" srcset="https://cdn.shazoo.ru/c1400x625/896615_Cfhw78x_ms.jpg" width="1400" height="625" class="w-full rounded-md" alt="Microsoft переписала галерею &quot;Фотографий&quot; в Windows 11 с помощью ИИ и отказалась от нативного интерфейса" />
+
+                  <div class="flex justify-between items-center mt-3 text-xs">
+            <figcaption class="flex-grow text-gray-400">
+                          </figcaption>
+
+                          <a class="flex sm:hidden items-center gap-2 px-2 py-1 rounded bg-gray-200 dark:bg-gray-800 font-semibold" href="#comments">
+                <svg fill="currentColor" class="icon"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#duotone-messages"></use></svg>                <div class="flex-shrink-0">
+                  0 комментариев
+                </div>
+              </a>
+                      </div>
+              </figure>
+    </div>
+  </section>
+
+      <div class="flex flex-col gap-8 sm:flex-row sm:gap-16 sm:mt-4">
+        <div class="flex flex-col flex-grow gap-4">
+          <div class="flex flex-col gap-4 sm:flex-row sm:gap-8">
+                          <div class="share-container" data-url="https://shazoo.ru/2026/12/26/196171/microsoft-perepisala-galereiu-fotografii-v-windows-11-s-pomoshhiu-ii-i-otkazalas-ot-nativnogo-interfeisa">
+  <div class="hidden lg:block sticky top-20 flex-shrink-0 w-13.5 pt-1">
+    <div class="flex flex-col items-center gap-4">
+              <div class="w-8 h-8 text-center">
+          <a class="block relative pt-0.5 font-bold " href="#comments">
+            <svg fill="currentColor" class="icon w-8 h-8"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-message"></use></svg>            <span class="absolute font-semibold text-white -translate-x-1/2 top-0.5 left-1/2 dark:text-gray-950">0</span>
+          </a>
+        </div>
+      
+      <a class="share" data-provider="vk" href="#"><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-vk"></use></svg></a>
+      <a class="share" data-provider="facebook" href="#"><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-square-facebook"></use></svg></a>
+      <a class="share" data-provider="twitter" href="#"><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-x-twitter"></use></svg></a>
+      <a class="share" data-provider="telegram" href="#"><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-telegram"></use></svg></a>
+    </div>
+  </div>
+</div>
+            
+            <div class="Entry__content-container grid grid-cols-1 flex-grow max-w-182.5 gap-4 divide-y dark:divide-gray-800">
+              <section class="Entry__content flex flex-col break-words  text-gray-700 dark:text-gray-400">
+                <p>Microsoft рассказала, как ИИ-агенты написали большую часть кода новой галереи в приложении &quot;Фотографии&quot; для Windows 11. Обновлённый интерфейс работает на веб-технологиях, а не на нативном фреймворке WinUI, и с 16 ноября 2026 года используется в системе по умолчанию. Команда поделилась подробностями разработки в <a href="https://commandline.microsoft.com/photos-app-front-end-rebuilt-with-ai-agents/">техническом блоге</a>.</p><p>Работа началась в марте 2026 года на внутреннем хакатоне. Команда решила создать интерфейс с нуля, но оставить прежнюю платформу данных, которая хранит и обрабатывает информацию о снимках. Первую рабочую версию собрали уже к концу недели.</p><p>За пять недель в репозитории накопился 1021 коммит, то есть зафиксированное изменение кода, и большинство из них внесли ИИ-агенты. Сначала разработчики пользовались Claude Code от Anthropic, а в мае начали переходить на GitHub Copilot, принадлежащий Microsoft. При этом использовались модели и Anthropic, и OpenAI.</p><p>Следы такого подхода нашлись и в самом приложении. Windows Latest изучило его методом обратной разработки и обнаружило упоминания файлов исходного кода на C++ с названиями VibePhotosUtilities.cpp и VibePhotosSqlPool.cpp. Они намекают на вайб-кодинг, когда человек описывает задачу обычными словами, а код пишет нейросеть.</p><p>Быстрый старт не избавил команду от проблем. ИИ-агенты снова и снова возвращали в код уже исправленные ошибки, а ранние сборки работали нестабильно и сбояли при загрузке миниатюр. К тому же всё чаще возникали конфликты между изменениями, затрагивавшими одни и те же участки кода.</p><p>Microsoft временно убрала часть функций, чтобы сосредоточиться на стабильности и производительности. Затем команда подготовила около 30 многоразовых навыков для агентов и механизмы автоматической проверки результатов. Последнее слово оставалось за людьми: без их одобрения изменения не принимались.</p><figure class="">
+            <div class="lightgallery-global">
+        <a
+          href="https://cdn.shazoo.ru/896614_B0YrvPC_all-new-gallery-1024x654-1.jpg"
+          data-src="https://cdn.shazoo.ru/896614_B0YrvPC_all-new-gallery-1024x654-1.jpg"
+        >
+          <img src="https://cdn.shazoo.ru/c1024x654/896614_B0YrvPC_all-new-gallery-1024x654-1.jpg" srcset="https://cdn.shazoo.ru/c1024x654/896614_B0YrvPC_all-new-gallery-1024x654-1.jpg, https://cdn.shazoo.ru/c1536x981/896614_B0YrvPC_all-new-gallery-1024x654-1.jpg 1.5x, https://cdn.shazoo.ru/c2048x1308/896614_B0YrvPC_all-new-gallery-1024x654-1.jpg 2x" width="1024" height="654" alt="" title="" />
+        </a>
+      </div>
+        </figure>
+<p>Новую галерею создавали специально для настольных ПК, но её интерфейс работает через Microsoft Edge WebView2. Этот компонент позволяет встраивать веб-содержимое в обычные программы Windows с помощью движка браузера Edge. Сетку фотографий отрисовывает WebGL, программный интерфейс для вывода графики с аппаратным ускорением на видеокарте.</p><p>Отдельное окно просмотра снимков и локальный редактор при этом используют нативные технологии Windows, а редактор построен на WinUI 3. Поэтому запуск &quot;Фотографий&quot; из меню &quot;Пуск&quot; и двойной щелчок по сохранённому на диске изображению могут открыть два технически разных приложения.</p><p>Выбор веб-технологий для ещё одной встроенной программы Windows 11 может не понравиться части ПК-энтузиастов. Они давно просят Microsoft сделать систему легче, единообразнее и нативнее.</p><div class="Related__entries grid grid-cols-2 gap-2 relative double mb-5">
+      <a class="flex px-2 py-3 ml-4 transition bg-gray-200 rounded Related__entry dark:bg-gray-850 hover:bg-gray-300 dark:hover:bg-gray-800" href="https://shazoo.ru/2026/12/25/196173/igroki-v-steam-nazvali-igry-s-generativnym-ii-lenivymi-i-bezdusnymi-ucenye-izucili-polmilliona-otzyvov">
+      <div class="flex items-center justify-start">
+                  <img src="https://cdn.shazoo.ru/c70x60/896479_mQBeEaS_steam.jpg" srcset="https://cdn.shazoo.ru/c70x60/896479_mQBeEaS_steam.jpg, https://cdn.shazoo.ru/c105x90/896479_mQBeEaS_steam.jpg 1.5x, https://cdn.shazoo.ru/c140x120/896479_mQBeEaS_steam.jpg 2x" width="70" height="60" class="flex-grow-0 flex-shrink-0 mr-4 -ml-6 rounded" alt="Игроки в Steam назвали игры с генеративным ИИ &quot;ленивыми&quot; и &quot;бездушными&quot; – учёные изучили полмиллиона отзывов" />
+        
+                  <h4 class="flex-grow mb-0 text-sm text-gray-900 dark:text-gray-400">Игроки в Steam назвали игры с генеративным ИИ &quot;ленивыми&quot; и &quot;бездушными&quot; – учёные изучили полмиллиона отзывов</h4>
+              </div>
+    </a>
+      <a class="flex px-2 py-3 ml-4 transition bg-gray-200 rounded Related__entry dark:bg-gray-850 hover:bg-gray-300 dark:hover:bg-gray-800" href="https://shazoo.ru/2026/12/25/196178/ii-model-opus-56-ocenila-pryzok-ianga-na-lune-i-polucila-175-ms2">
+      <div class="flex items-center justify-start">
+                  <img src="https://cdn.shazoo.ru/c70x60/896443_wmhx7Lt_moon3-copy.jpg" srcset="https://cdn.shazoo.ru/c70x60/896443_wmhx7Lt_moon3-copy.jpg, https://cdn.shazoo.ru/c105x90/896443_wmhx7Lt_moon3-copy.jpg 1.5x, https://cdn.shazoo.ru/c140x120/896443_wmhx7Lt_moon3-copy.jpg 2x" width="70" height="60" class="flex-grow-0 flex-shrink-0 mr-4 -ml-6 rounded" alt="Claude Opus опроверг миф о съёмках высадки США на Луне – прыжок астронавта совпал с лунной гравитацией" />
+        
+                  <h4 class="flex-grow mb-0 text-sm text-gray-900 dark:text-gray-400">Claude Opus опроверг миф о съёмках высадки США на Луне – прыжок астронавта совпал с лунной гравитацией</h4>
+              </div>
+    </a>
+  </div>
+<p>По словам Microsoft, реализация на WebGL устраняет узкие места прежнего подхода, связанные с отрисовкой и сборкой мусора. Так называют автоматическое освобождение памяти от ненужных данных, из-за которого интерфейс может на мгновение подвисать. Для проверки команда создала отдельный тест прокрутки на коллекции примерно из 47 000 локальных фотографий. Он оценивает производительность и то, насколько своевременно появляются миниатюры.</p>
+              </section>
+
+              
+              
+              <!-- Yandex.RTB R-A-408241-18 -->
+<div id="yandex_rtb_R-A-408241-18"></div>
+<script>
+window.yaContextCb.push(() => {
+    Ya.Context.AdvManager.render({
+        "blockId": "R-A-408241-18",
+        "renderTo": "yandex_rtb_R-A-408241-18"
+    })
+})
+</script>
+    
+    
+      
+              
+              <!--1220x300_scroll-->
+  <div class="border-none" id="adfox_15356598473319353"></div>
+  <script>
+    (function(w, n) {
+      w[n] = w[n] || [];
+      w[n].push([{
+          ownerId: 276282,
+          containerId: 'adfox_15356598473319353',
+          params: {
+              pp: 'g',
+              ps: 'cynw',
+              p2: 'gcbh'
+          }
+      }]);
+    })(window, 'adfoxAsyncParamsScroll');
+  </script>
+    
+    
+      
+              
+              
+              <div class="flex flex-col gap-2 pt-4">
+  <div class="flex items-center">
+    <h3 class="flex-grow text-xl font-bold">Об авторе</h3>
+  </div>
+
+  <div class="flex items-start gap-4 mt-2">
+    <div class="flex-shrink-0">
+      <a href="https://shazoo.ru/users/Cohen" >
+                    <img src="https://cdn.shazoo.ru/c60x60/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg" srcset="https://cdn.shazoo.ru/c60x60/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg, https://cdn.shazoo.ru/c90x90/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg 1.5x, https://cdn.shazoo.ru/c120x120/484697_9TZv87133f_399818_fuzcwwtouf_cohen_avatar.jpg 2x" width="60" height="60" class="flex-grow-0 rounded" alt="Cohen" />
+                </a>
+  </div>
+
+    <div class="flex flex-col flex-1 text-sm">
+      <div class="flex justify-between">
+        <div class="flex flex-col">
+          <div>
+            <a class="font-bold" href="https://shazoo.ru/users/Cohen">Коэн</a>
+          </div>
+
+                      <div class="sm:hidden">Эксперт по Fallout</div>
+                  </div>
+
+                  <div class="text-xs text-gray-400 sm:hidden">
+            Главный редактор
+          </div>
+              </div>
+
+      <div class="hidden sm:block">Более 16 лет в индустрии освещения видеоигр, кино, сериалов, науки и техники. Особенно разбираюсь в серии Fallout, ценитель The Elder Scrolls. Поклонник Arcanum и Fallout Tactics. Больше всего играю в Civilization, Old World и градостроители.
+Изучаю ИИ и загадки космоса.</div>
+    </div>
+  </div>
+
+  <div class="sm:hidden">Более 16 лет в индустрии освещения видеоигр, кино, сериалов, науки и техники. Особенно разбираюсь в серии Fallout, ценитель The Elder Scrolls. Поклонник Arcanum и Fallout Tactics. Больше всего играю в Civilization, Old World и градостроители.
+Изучаю ИИ и загадки космоса.</div>
+</div>
+
+                          </div>
+          </div>
+
+                      <div class="my-4">
+              <div>
+<!-- Yandex.RTB R-A-408241-7 -->
+<div id="yandex_rtb_R-A-408241-7"></div>
+<script>window.yaContextCb.push(()=>{
+  Ya.Context.AdvManager.render({
+    renderTo: 'yandex_rtb_R-A-408241-7',
+    blockId: 'R-A-408241-7'
+  })
+})</script>
+</div>
+    
+    
+                  </div>
+          
+                                    <div class="flex flex-col gap-4 pb-2 border-t dark:border-gray-800">
+  <div
+  id="thread-199612"
+  data-sx-comments
+>
+    <script>
+    window.app.props['thread-199612'] = {"id":"199612","theme":"entry"};
+  </script>
+</div>
+</div>
+                              </div>
+
+        <aside class="aside flex flex-col flex-shrink-0 w-full sm:max-w-xs gap-12">
+  <div id="via_106554_4547"></div>
+<script src="https://ru.viadata.store/v2/comm_min.js?sid=106554" async></script>
+    
+    
+      
+  <div class="grid flex-col grid-cols-2 gap-6 px-2 sm:flex sm:gap-8 sm:px-0">
+  <div class="flex items-center gap-2 sm:items-stretch sm:gap-4">
+    <img class="flex-shrink-0 w-auto h-10 sm:h-auto sm:w-1/5" width="200" height="200" src="/assets/images/youtube-logo.png" alt="Shazoo @ YouTube" />
+
+    <div class="flex flex-col justify-between">
+              <h3>SHAZOO YouTube</h3>
+        <a class="button" href="https://www.youtube.com/channel/UClCXO1Kyg4C9nGd-OeXLn3w?sub_confirmation=1" target="_blank">ПОДПИСАТЬСЯ</a>
+          </div>
+  </div>
+
+  <div class="flex items-center gap-2 sm:items-stretch sm:gap-4">
+    <img class="flex-shrink-0 w-auto h-10 sm:h-auto sm:w-1/5" width="200" height="200" src="/assets/images/zen-logo.png" alt="Shazoo @ Yandex.Zen" />
+
+    <div class="flex flex-col justify-between">
+              <h3>SHAZOO в Дзен</h3>
+        <a class="button" href="https://zen.yandex.ru/shazoo.ru" target="_blank">ПОДПИСАТЬСЯ</a>
+          </div>
+  </div>
+
+  <div class="flex items-center gap-2 sm:items-stretch sm:gap-4">
+    <img class="flex-shrink-0 w-auto h-10 sm:h-auto sm:w-1/5" width="200" height="200" src="/assets/images/twitter-logo.png" alt="Shazoo @ Twitter" />
+
+    <div class="flex flex-col justify-between">
+              <h3>SHAZOO в Twitter</h3>
+        <a class="button" href="https://twitter.com/weareshazoo" target="_blank">ПОДПИСАТЬСЯ</a>
+          </div>
+  </div>
+
+  <div class="flex items-center gap-2 sm:items-stretch sm:gap-4">
+    <img class="flex-shrink-0 w-auto h-10 sm:h-auto sm:w-1/5" width="200" height="200" src="/assets/images/telegram-logo.png" alt="SHAZOO в Telegram" />
+
+    <div class="flex flex-col justify-between">
+              <h3>SHAZOO в Telegram</h3>
+        <a class="button" href="https://t.me/weareshazoo" target="_blank">ПОДПИСАТЬСЯ</a>
+          </div>
+  </div>
+</div>
+
+  <div>
+    <h3 class="pl-2 border-l-4 border-blue-700 mb-4 uppercase text-lg font-bold">Популярное сегодня</h3>
+
+    <div class="flex flex-col gap-2">
+            <div class="flex-shrink-0">
+        <a class="rounded" href="https://shazoo.ru/2026/12/26/196227/sony-i-cd-projektr-red-zablokirovali-treiler-the-witcher-4-s-russkoi-ozvuckoi-ot-neitmara-i-tem-samym-golosom-ciri-na-territorii-rossii">
+                      <img src="https://cdn.shazoo.ru/c400x175/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg" srcset="https://cdn.shazoo.ru/c400x175/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg, https://cdn.shazoo.ru/c600x263/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg 1.5x, https://cdn.shazoo.ru/c800x350/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg 2x" width="400" height="175" class="w-full rounded" alt="Sony и CD Projekt RED заблокировали трейлер The Witcher 4 с русской озвучкой от Нэйтмара и &quot;тем самым&quot; голосом Цири на территории России" />
+                  </a>
+      </div>
+
+      <div class="flex flex-col flex-grow gap-1 w-full">
+                  <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/11164/the-witcher-4">The Witcher 4</a>
+        
+        <h4 class="font-semibold">
+          <a href="https://shazoo.ru/2026/12/26/196227/sony-i-cd-projektr-red-zablokirovali-treiler-the-witcher-4-s-russkoi-ozvuckoi-ot-neitmara-i-tem-samym-golosom-ciri-na-territorii-rossii">Sony и CD Projekt RED заблокировали трейлер The Witcher 4 с русской озвучкой от Нэйтмара и &quot;тем самым&quot; голосом Цири на территории России</a>
+        </h4>
+      </div>
+    </div>
+
+    <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+
+          <div class="flex gap-2">
+        <div class="flex-shrink-0">
+          <a class="rounded" href="https://shazoo.ru/2026/12/24/196137/igry-starse-vosmi-let-skoro-zaimut-bolsuiu-cast-vremeni-v-steam">
+                          <img src="https://cdn.shazoo.ru/c80x80/896344_vaJhXsH_detroit.jpg" srcset="https://cdn.shazoo.ru/c80x80/896344_vaJhXsH_detroit.jpg, https://cdn.shazoo.ru/c120x120/896344_vaJhXsH_detroit.jpg 1.5x, https://cdn.shazoo.ru/c160x160/896344_vaJhXsH_detroit.jpg 2x" width="80" height="80" class="rounded" alt="Игры старше восьми лет скоро займут большую часть времени в Steam" />
+                      </a>
+        </div>
+
+        <div class="flex flex-col flex-grow w-full gap-1">
+                      <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/169/steam">Steam</a>
+                    <h4 class="text-sm font-semibold">
+            <a href="https://shazoo.ru/2026/12/24/196137/igry-starse-vosmi-let-skoro-zaimut-bolsuiu-cast-vremeni-v-steam">Игры старше восьми лет скоро займут большую часть времени в Steam</a>
+          </h4>
+        </div>
+      </div>
+
+              <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+                <div class="flex gap-2">
+        <div class="flex-shrink-0">
+          <a class="rounded" href="https://shazoo.ru/2026/12/24/196111/igrok-v-crusader-kings-3-skrestil-dve-kultury-iz-za-cego-legendarnyi-skald-egil-skallagrimsson-prevratilsia-v-ogromnogo-i-urodlivogo-papuasa">
+                          <img src="https://cdn.shazoo.ru/c80x80/896285_O2uFXdW_i.jpg" srcset="https://cdn.shazoo.ru/c80x80/896285_O2uFXdW_i.jpg, https://cdn.shazoo.ru/c120x120/896285_O2uFXdW_i.jpg 1.5x, https://cdn.shazoo.ru/c160x160/896285_O2uFXdW_i.jpg 2x" width="80" height="80" class="rounded" alt="Игрок в Crusader Kings 3 скрестил две культуры, из-за чего легендарный скальд Эгиль Скаллагримссон превратился в огромного и уродливого папуаса" />
+                      </a>
+        </div>
+
+        <div class="flex flex-col flex-grow w-full gap-1">
+                      <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/13172/crusader-kings-iii">Crusader Kings III</a>
+                    <h4 class="text-sm font-semibold">
+            <a href="https://shazoo.ru/2026/12/24/196111/igrok-v-crusader-kings-3-skrestil-dve-kultury-iz-za-cego-legendarnyi-skald-egil-skallagrimsson-prevratilsia-v-ogromnogo-i-urodlivogo-papuasa">Игрок в Crusader Kings 3 скрестил две культуры, из-за чего легендарный скальд Эгиль Скаллагримссон превратился в огромного и уродливого папуаса</a>
+          </h4>
+        </div>
+      </div>
+
+              <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+                <div class="flex gap-2">
+        <div class="flex-shrink-0">
+          <a class="rounded" href="https://shazoo.ru/2026/12/25/196187/endriu-garfild-posmotrel-novogo-celoveka-pauka-i-bolse-ne-predstavliaet-v-etoi-roli-nikogo-krome-toma-xollanda">
+                          <img src="https://cdn.shazoo.ru/c80x80/896527_Kv0lWf7_683892874-1.jpg" srcset="https://cdn.shazoo.ru/c80x80/896527_Kv0lWf7_683892874-1.jpg, https://cdn.shazoo.ru/c120x120/896527_Kv0lWf7_683892874-1.jpg 1.5x, https://cdn.shazoo.ru/c160x160/896527_Kv0lWf7_683892874-1.jpg 2x" width="80" height="80" class="rounded" alt="Эндрю Гарфилд посмотрел нового &quot;Человека-паука&quot; и больше не представляет в этой роли никого, кроме Тома Холланда" />
+                      </a>
+        </div>
+
+        <div class="flex flex-col flex-grow w-full gap-1">
+                      <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/7075/andrew-garfield">Andrew Garfield</a>
+                    <h4 class="text-sm font-semibold">
+            <a href="https://shazoo.ru/2026/12/25/196187/endriu-garfild-posmotrel-novogo-celoveka-pauka-i-bolse-ne-predstavliaet-v-etoi-roli-nikogo-krome-toma-xollanda">Эндрю Гарфилд посмотрел нового &quot;Человека-паука&quot; и больше не представляет в этой роли никого, кроме Тома Холланда</a>
+          </h4>
+        </div>
+      </div>
+
+            </div>
+
+      <div>
+    <h3 class="pl-2 border-l-4 border-red-700 uppercase text-lg font-bold"><a href="https://shazoo.ru/comments">Последние комментарии</a></h3>
+
+    <div class="flex flex-col mt-3">
+              <div class="Comment relative flex flex-col text-xs">
+          <div class="flex flex-col gap-2 rounded group bg-opacity-5 transition duration-500">
+            <div class="flex justify-between group items-center">
+              <div class="flex items-center gap-2">
+                <div >
+      <a href="https://shazoo.ru/users/CerebralKhan"  title="CerebralKhan" >
+            <div class="flex-grow-0 bg-avatar-placeholder bg-cover rounded w-8 h-8 bg-gray-300 dark:bg-gray-950"></div>
+          </a>
+  </div>
+                <div class="flex-col">
+                  <a class="link" href="https://shazoo.ru/users/CerebralKhan">
+                    CerebralKhan
+                  </a>
+                  <span class="block transition lowercase text-gray-400 dark:text-gray-500">
+                    23 минуты назад
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="CommentContent break-words">
+              Отличный был актёр. Столько лет в кино, и все фильмы...
+            </div>
+
+                          <a class="link-secondary" href="https://shazoo.ru/2026/12/26/196221/poslednii-kovboi-gollivuda-pamiati-klinta-istvuda-posviashhaetsia#comment:eptr">
+                Последний ковбой Голливуда: Памяти Клинта Иствуда посвящается
+              </a>
+                      </div>
+        </div>
+
+                  <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+                      <div class="Comment relative flex flex-col text-xs">
+          <div class="flex flex-col gap-2 rounded group bg-opacity-5 transition duration-500">
+            <div class="flex justify-between group items-center">
+              <div class="flex items-center gap-2">
+                <div >
+      <a href="https://shazoo.ru/users/ILYA" >
+                    <img src="https://cdn.shazoo.ru/c32x32/589608_2Z8rBhR_123.jpg" srcset="https://cdn.shazoo.ru/c32x32/589608_2Z8rBhR_123.jpg, https://cdn.shazoo.ru/c48x48/589608_2Z8rBhR_123.jpg 1.5x, https://cdn.shazoo.ru/c64x64/589608_2Z8rBhR_123.jpg 2x" width="32" height="32" class="flex-grow-0 rounded" alt="ILYA" />
+                </a>
+  </div>
+                <div class="flex-col">
+                  <a class="link" href="https://shazoo.ru/users/ILYA">
+                    ILYA
+                  </a>
+                  <span class="block transition lowercase text-gray-400 dark:text-gray-500">
+                    29 минут назад
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="CommentContent break-words">
+              @Volk_JP, отступления от оригинала нужно, потому что фильмы многое про...
+            </div>
+
+                          <a class="link-secondary" href="https://shazoo.ru/2026/12/26/196240/dzoan-rouling-ustroila-sebe-burnyi-vecer-v-tvittere-posle-premery-garri-pottera#comment:eptq">
+                Джоан Роулинг устроила себе бурный вечер в твиттере после премьеры &quot;Гарри Поттера&quot;
+              </a>
+                      </div>
+        </div>
+
+                  <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+                      <div class="Comment relative flex flex-col text-xs">
+          <div class="flex flex-col gap-2 rounded group bg-opacity-5 transition duration-500">
+            <div class="flex justify-between group items-center">
+              <div class="flex items-center gap-2">
+                <div >
+      <a href="https://shazoo.ru/users/and5728"  title="and5728" >
+            <div class="flex-grow-0 bg-avatar-placeholder bg-cover rounded w-8 h-8 bg-gray-300 dark:bg-gray-950"></div>
+          </a>
+  </div>
+                <div class="flex-col">
+                  <a class="link" href="https://shazoo.ru/users/and5728">
+                    and5728
+                  </a>
+                  <span class="block transition lowercase text-gray-400 dark:text-gray-500">
+                    30 минут назад
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="CommentContent break-words">
+              Я думаю, военные в курсе этого, в любом случае каждый...
+            </div>
+
+                          <a class="link-secondary" href="https://shazoo.ru/2026/12/26/196222/claude-nasel-na-snimkax-apollona-8-vozmoznoe-ispytanie-kitaiskogo-termoiadernogo-oruziia#comment:eptp">
+                Claude нашёл на снимках &quot;Аполлона-8&quot; возможное испытание китайского термоядерного оружия
+              </a>
+                      </div>
+        </div>
+
+                  <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+                      <div class="Comment relative flex flex-col text-xs">
+          <div class="flex flex-col gap-2 rounded group bg-opacity-5 transition duration-500">
+            <div class="flex justify-between group items-center">
+              <div class="flex items-center gap-2">
+                <div >
+      <a href="https://shazoo.ru/users/LordStorm" >
+                    <img src="https://cdn.shazoo.ru/c32x32/874323_H7mJD02_2a938bdf59104142f3143744fe39feff.jpg" srcset="https://cdn.shazoo.ru/c32x32/874323_H7mJD02_2a938bdf59104142f3143744fe39feff.jpg, https://cdn.shazoo.ru/c48x48/874323_H7mJD02_2a938bdf59104142f3143744fe39feff.jpg 1.5x, https://cdn.shazoo.ru/c64x64/874323_H7mJD02_2a938bdf59104142f3143744fe39feff.jpg 2x" width="32" height="32" class="flex-grow-0 rounded" alt="LordStorm" />
+                </a>
+  </div>
+                <div class="flex-col">
+                  <a class="link" href="https://shazoo.ru/users/LordStorm">
+                    LordStorm
+                  </a>
+                  <span class="block transition lowercase text-gray-400 dark:text-gray-500">
+                    33 минуты назад
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="CommentContent break-words">
+              @Miltroen, а какая разница кто держатель лицензии на композицию, реды,...
+            </div>
+
+                          <a class="link-secondary" href="https://shazoo.ru/2026/12/26/196227/sony-i-cd-projektr-red-zablokirovali-treiler-the-witcher-4-s-russkoi-ozvuckoi-ot-neitmara-i-tem-samym-golosom-ciri-na-territorii-rossii#comment:epto">
+                Sony и CD Projekt RED заблокировали трейлер The Witcher 4 с русской озвучкой от Нэйтмара и &quot;тем самым&quot; голосом Цири на территории России
+              </a>
+                      </div>
+        </div>
+
+                  <div class="my-4 w-8 border-t dark:border-gray-700"></div>
+                      <div class="Comment relative flex flex-col text-xs">
+          <div class="flex flex-col gap-2 rounded group bg-opacity-5 transition duration-500">
+            <div class="flex justify-between group items-center">
+              <div class="flex items-center gap-2">
+                <div >
+      <a href="https://shazoo.ru/users/Scotina" >
+                    <img src="https://cdn.shazoo.ru/c32x32/896401_3vSaHSc_ciri.jpg" srcset="https://cdn.shazoo.ru/c32x32/896401_3vSaHSc_ciri.jpg, https://cdn.shazoo.ru/c48x48/896401_3vSaHSc_ciri.jpg 1.5x, https://cdn.shazoo.ru/c64x64/896401_3vSaHSc_ciri.jpg 2x" width="32" height="32" class="flex-grow-0 rounded" alt="Scotina" />
+                </a>
+  </div>
+                <div class="flex-col">
+                  <a class="link" href="https://shazoo.ru/users/Scotina">
+                    Scotina
+                  </a>
+                  <span class="block transition lowercase text-gray-400 dark:text-gray-500">
+                    42 минуты назад
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div class="CommentContent break-words">
+              @ofik,Проблемма не в этом ,а в том что мобилки уже...
+            </div>
+
+                          <a class="link-secondary" href="https://shazoo.ru/2026/12/26/196227/sony-i-cd-projektr-red-zablokirovali-treiler-the-witcher-4-s-russkoi-ozvuckoi-ot-neitmara-i-tem-samym-golosom-ciri-na-territorii-rossii#comment:eptn">
+                Sony и CD Projekt RED заблокировали трейлер The Witcher 4 с русской озвучкой от Нэйтмара и &quot;тем самым&quot; голосом Цири на территории России
+              </a>
+                      </div>
+        </div>
+
+                  </div>
+  </div>
+  
+  <div class="flex flex-col items-center">
+<!--300x250_scroll-->
+<div id="adfox_164423008741577486"></div>
+<script>
+    window.yaContextCb.push(()=>{
+        Ya.adfoxCode.createScroll({
+            ownerId: 276282,
+            containerId: 'adfox_164423008741577486',
+            params: {
+                pp: 'g',
+                ps: 'cynw',
+                p2: 'gcbi'
+            }
+        })
+    })
+</script>
+  
+<!-- Yandex.RTB R-A-408241-3 -->
+<div id="yandex_rtb_R-A-408241-3" style="width: 300px;"></div>
+<script>window.yaContextCb.push(()=>{
+  Ya.Context.AdvManager.render({
+    renderTo: 'yandex_rtb_R-A-408241-3',
+    blockId: 'R-A-408241-3'
+  })
+})</script>
+</div>
+    
+    
+      </aside>
+      </div>
+    </article>
+</main>
+
+      <div class="z-10 px-2.5 sm:px-0 bg-gray-200 dark:bg-gray-800">
+    <div class="w-full max-w-6xl mx-auto py-8">
+      <h3 class="mb-8 pl-2 border-l-4 border-yellow-400 uppercase text-lg font-bold">Статьи</h3>
+      <div class="grid grid-cols-1 sm:grid-cols-4 gap-8">
+                  <div class="flex flex-col gap-2">
+            <a class="mb-4" href="https://shazoo.ru/2026/12/02/195020/obaiatelnyi-londonskii-xuligan-pamiati-maikla-keina-posviashhaetsia">
+                              <img src="https://cdn.shazoo.ru/c400x175/893880_ZEPzRAC_cover-caine.jpg" srcset="https://cdn.shazoo.ru/c400x175/893880_ZEPzRAC_cover-caine.jpg, https://cdn.shazoo.ru/c600x263/893880_ZEPzRAC_cover-caine.jpg 1.5x, https://cdn.shazoo.ru/c800x350/893880_ZEPzRAC_cover-caine.jpg 2x" width="400" height="175" class="rounded" alt="Обаятельный лондонский хулиган: Памяти Майкла Кейна посвящается" />
+                          </a>
+
+                          <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/7956/michael-caine">Michael Caine</a>
+            
+            <h4 class="text-sm font-bold">
+              <a href="https://shazoo.ru/2026/12/02/195020/obaiatelnyi-londonskii-xuligan-pamiati-maikla-keina-posviashhaetsia">Обаятельный лондонский хулиган: Памяти Майкла Кейна посвящается</a>
+            </h4>
+          </div>
+                  <div class="flex flex-col gap-2">
+            <a class="mb-4" href="https://shazoo.ru/2026/11/04/193480/iutuber-sygral-v-exodus-i-the-expanse-osiris-reborn-i-nazval-glavnye-otliciia">
+                              <img src="https://cdn.shazoo.ru/c400x175/890140_8FPQuwZ_111.jpg" srcset="https://cdn.shazoo.ru/c400x175/890140_8FPQuwZ_111.jpg, https://cdn.shazoo.ru/c600x263/890140_8FPQuwZ_111.jpg 1.5x, https://cdn.shazoo.ru/c800x350/890140_8FPQuwZ_111.jpg 2x" width="400" height="175" class="rounded" alt="Ютубер сыграл в Exodus и The Expanse: Osiris Reborn и назвал главные отличия" />
+                          </a>
+
+                          <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/22069/exodus">Exodus</a>
+            
+            <h4 class="text-sm font-bold">
+              <a href="https://shazoo.ru/2026/11/04/193480/iutuber-sygral-v-exodus-i-the-expanse-osiris-reborn-i-nazval-glavnye-otliciia">Ютубер сыграл в Exodus и The Expanse: Osiris Reborn и назвал главные отличия</a>
+            </h4>
+          </div>
+                  <div class="flex flex-col gap-2">
+            <a class="mb-4" href="https://shazoo.ru/2026/11/13/193976/bioware-bolse-net-no-ee-veterany-delaiut-star-wars-the-expanse-i-naslednicu-mass-effect">
+                              <img src="https://cdn.shazoo.ru/c400x175/891329_YVdnFYu_exodus.jpg" srcset="https://cdn.shazoo.ru/c400x175/891329_YVdnFYu_exodus.jpg, https://cdn.shazoo.ru/c600x263/891329_YVdnFYu_exodus.jpg 1.5x, https://cdn.shazoo.ru/c800x350/891329_YVdnFYu_exodus.jpg 2x" width="400" height="175" class="rounded" alt="BioWare больше нет, но её ветераны делают Star Wars, The Expanse и наследницу Mass Effect" />
+                          </a>
+
+                          <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/26955/mass-effect-universe">Mass Effect Universe</a>
+            
+            <h4 class="text-sm font-bold">
+              <a href="https://shazoo.ru/2026/11/13/193976/bioware-bolse-net-no-ee-veterany-delaiut-star-wars-the-expanse-i-naslednicu-mass-effect">BioWare больше нет, но её ветераны делают Star Wars, The Expanse и наследницу Mass Effect</a>
+            </h4>
+          </div>
+                  <div class="flex flex-col gap-2">
+            <a class="mb-4" href="https://shazoo.ru/2026/11/20/194421/grand-theft-auto-videoigry-vzrosleiut-vmeste-s-nami">
+                              <img src="https://cdn.shazoo.ru/c400x175/892356_WleEG4b_cover-final.jpg" srcset="https://cdn.shazoo.ru/c400x175/892356_WleEG4b_cover-final.jpg, https://cdn.shazoo.ru/c600x263/892356_WleEG4b_cover-final.jpg 1.5x, https://cdn.shazoo.ru/c800x350/892356_WleEG4b_cover-final.jpg 2x" width="400" height="175" class="rounded" alt="Grand Theft Auto: видеоигры взрослеют вместе с нами" />
+                          </a>
+
+                          <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/3292/gta-vi">GTA VI</a>
+            
+            <h4 class="text-sm font-bold">
+              <a href="https://shazoo.ru/2026/11/20/194421/grand-theft-auto-videoigry-vzrosleiut-vmeste-s-nami">Grand Theft Auto: видеоигры взрослеют вместе с нами</a>
+            </h4>
+          </div>
+              </div>
+    </div>
+  </div>
+
+          <div class="z-10 px-2.5 sm:px-0 bg-white dark:bg-gray-900">
+    <div class="w-full max-w-6xl mx-auto py-8">
+      <h3 class="mb-8 pl-2 border-l-4 border-blue-700 uppercase text-lg font-bold">Что почитать</h3>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-8 mb-8">
+        <a class="rounded" href="https://shazoo.ru/2026/12/24/196124/sozdatel-minecraft-notc-vypustil-besplatnyi-analog-factorio-sozdannyi-s-pomoshhiu-ii">
+                      <img src="https://cdn.shazoo.ru/c680x320/896297_o04x7b2_hao5vtxbgaaiasz.jpg" srcset="https://cdn.shazoo.ru/c680x320/896297_o04x7b2_hao5vtxbgaaiasz.jpg, https://cdn.shazoo.ru/c1020x480/896297_o04x7b2_hao5vtxbgaaiasz.jpg 1.5x, https://cdn.shazoo.ru/c1360x640/896297_o04x7b2_hao5vtxbgaaiasz.jpg 2x" width="680" height="320" class="rounded" alt="Создатель Minecraft Нотч выпустил бесплатный аналог Factorio, созданный с помощью ИИ" />
+                  </a>
+
+        <div class="flex flex-col gap-1">
+                      <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/885/notch">Notch</a>
+          
+          <h4 class="text-xl sm:text-3xl font-extrabold">
+            <a href="https://shazoo.ru/2026/12/24/196124/sozdatel-minecraft-notc-vypustil-besplatnyi-analog-factorio-sozdannyi-s-pomoshhiu-ii">Создатель Minecraft Нотч выпустил бесплатный аналог Factorio, созданный с помощью ИИ</a>
+          </h4>
+
+          <div class="break-words">
+            Создатель Minecraft Маркус "Нотч" Перссон выпустил Santasfactory, бесплатную браузерную игру в рождественском сеттинге. Это первый...
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-8">
+                  <div class="flex gap-4">
+            <div class="flex-shrink-0">
+              <a class="rounded" href="https://shazoo.ru/2026/12/24/196137/igry-starse-vosmi-let-skoro-zaimut-bolsuiu-cast-vremeni-v-steam">
+                                  <img src="https://cdn.shazoo.ru/c110x110/896344_vaJhXsH_detroit.jpg" srcset="https://cdn.shazoo.ru/c110x110/896344_vaJhXsH_detroit.jpg, https://cdn.shazoo.ru/c165x165/896344_vaJhXsH_detroit.jpg 1.5x, https://cdn.shazoo.ru/c220x220/896344_vaJhXsH_detroit.jpg 2x" width="110" height="110" class="rounded" alt="Игры старше восьми лет скоро займут большую часть времени в Steam" />
+                              </a>
+            </div>
+
+            <div class="flex flex-col flex-grow w-full gap-2">
+                              <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/169/steam">Steam</a>
+              
+              <h4 class="text-sm font-semibold">
+                <a href="https://shazoo.ru/2026/12/24/196137/igry-starse-vosmi-let-skoro-zaimut-bolsuiu-cast-vremeni-v-steam">Игры старше восьми лет скоро займут большую часть времени в Steam</a>
+              </h4>
+            </div>
+          </div>
+                  <div class="flex gap-4">
+            <div class="flex-shrink-0">
+              <a class="rounded" href="https://shazoo.ru/2026/12/24/196111/igrok-v-crusader-kings-3-skrestil-dve-kultury-iz-za-cego-legendarnyi-skald-egil-skallagrimsson-prevratilsia-v-ogromnogo-i-urodlivogo-papuasa">
+                                  <img src="https://cdn.shazoo.ru/c110x110/896285_O2uFXdW_i.jpg" srcset="https://cdn.shazoo.ru/c110x110/896285_O2uFXdW_i.jpg, https://cdn.shazoo.ru/c165x165/896285_O2uFXdW_i.jpg 1.5x, https://cdn.shazoo.ru/c220x220/896285_O2uFXdW_i.jpg 2x" width="110" height="110" class="rounded" alt="Игрок в Crusader Kings 3 скрестил две культуры, из-за чего легендарный скальд Эгиль Скаллагримссон превратился в огромного и уродливого папуаса" />
+                              </a>
+            </div>
+
+            <div class="flex flex-col flex-grow w-full gap-2">
+                              <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/13172/crusader-kings-iii">Crusader Kings III</a>
+              
+              <h4 class="text-sm font-semibold">
+                <a href="https://shazoo.ru/2026/12/24/196111/igrok-v-crusader-kings-3-skrestil-dve-kultury-iz-za-cego-legendarnyi-skald-egil-skallagrimsson-prevratilsia-v-ogromnogo-i-urodlivogo-papuasa">Игрок в Crusader Kings 3 скрестил две культуры, из-за чего легендарный скальд Эгиль Скаллагримссон превратился в огромного и уродливого папуаса</a>
+              </h4>
+            </div>
+          </div>
+                  <div class="flex gap-4">
+            <div class="flex-shrink-0">
+              <a class="rounded" href="https://shazoo.ru/2026/12/26/196227/sony-i-cd-projektr-red-zablokirovali-treiler-the-witcher-4-s-russkoi-ozvuckoi-ot-neitmara-i-tem-samym-golosom-ciri-na-territorii-rossii">
+                                  <img src="https://cdn.shazoo.ru/c110x110/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg" srcset="https://cdn.shazoo.ru/c110x110/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg, https://cdn.shazoo.ru/c165x165/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg 1.5x, https://cdn.shazoo.ru/c220x220/896595_AFn6Ma5_xrtq8gqka1zzxboopoukciwmh6g1e8f8ajtg-nyhww9s299a48n9madchu5fh6j4qsfk-qdhb6xbfnpmicr3hpvvnazxeh6ya1xc7byhy9bndutp4uqt3zj0s2gcjjq4xdnj-vcer7-xzsg-8mjzudud8ng2uhg3fppcibcfe9iuabitvivyivlfaz41vzgh300zk5voqz.jpg 2x" width="110" height="110" class="rounded" alt="Sony и CD Projekt RED заблокировали трейлер The Witcher 4 с русской озвучкой от Нэйтмара и &quot;тем самым&quot; голосом Цири на территории России" />
+                              </a>
+            </div>
+
+            <div class="flex flex-col flex-grow w-full gap-2">
+                              <a class="uppercase text-sm font-semibold text-gray-400 dark:text-gray-500" href="https://shazoo.ru/tags/11164/the-witcher-4">The Witcher 4</a>
+              
+              <h4 class="text-sm font-semibold">
+                <a href="https://shazoo.ru/2026/12/26/196227/sony-i-cd-projektr-red-zablokirovali-treiler-the-witcher-4-s-russkoi-ozvuckoi-ot-neitmara-i-tem-samym-golosom-ciri-na-territorii-rossii">Sony и CD Projekt RED заблокировали трейлер The Witcher 4 с русской озвучкой от Нэйтмара и &quot;тем самым&quot; голосом Цири на территории России</a>
+              </h4>
+            </div>
+          </div>
+              </div>
+    </div>
+  </div>
+    
+                  <div id="auth" data-sx-auth>
+  <script>
+    window.app.props['auth'] = {"links":{"agreement":"\/about\/tos","terms":"\/about\/tos","privacy":"\/about\/privacy"},"providers":[{"name":"google","title":"Google","icon":"google"},{"name":"vkontakte","title":"VKontakte","icon":"vk"}],"captchaEnabled":true,"captchaSitekey":"6Lcn9AMTAAAAABbJKCu3V-Vlx1sEIZcEbXz0r4J6"};
+  </script>
+</div>
+          
+    
+          <footer class="relative">
+        <div
+  class="z-10 text-sm text-white bg-black"
+  data-sx-footer
+>
+  <div class="w-full max-w-6xl mx-auto">
+    <div class="grid grid-cols-1 gap-10 px-4 py-6 sm:px-0 sm:py-12 sm:grid-cols-4">
+              <div>
+          <div class="mb-4 text-sm font-bold uppercase">
+            О Shazoo
+          </div>
+          <ul class="flex flex-col gap-1 font-semibold">
+                                          <li><a href="/about">О Нас</a></li>
+                                                        <li><a href="/">Главная</a></li>
+                                                        <li><a href="/about/advertising">Реклама</a></li>
+                                                        <li><a href="/about/contacts">Контакты</a></li>
+                                                        <li><a href="/about/etiquette">Этикет</a></li>
+                                                        <li><a href="/about/help">Помощь</a></li>
+                                                        <li><a href="/feed/rss">RSS</a></li>
+                          
+                          <li
+                class="cursor-pointer"
+                data-footer-tooltip="Выделите текст и нажмите Ctrl + Enter"
+              >Сообщить об ошибке</li>
+                      </ul>
+        </div>
+              <div>
+          <div class="mb-4 text-sm font-bold uppercase">
+            Присоединиться
+          </div>
+          <ul class="flex flex-col gap-1 font-semibold">
+                                                            <li><a href="?signup=1">Завести аккаунт</a></li>
+                                                                        <li><a href="/gold">Подписка</a></li>
+                                                        <li><a href="/forums/1/general/417/predlozhenie-novostej">Предложить новость</a></li>
+                          
+                      </ul>
+        </div>
+              <div>
+          <div class="mb-4 text-sm font-bold uppercase">
+            Наши проекты
+          </div>
+          <ul class="flex flex-col gap-1 font-semibold">
+                                          <li><a href="/">Shazoo</a></li>
+                                                        <li><a href="https://www.youtube.com/channel/UClCXO1Kyg4C9nGd-OeXLn3w?sub_confirmation=1">Shazoo YouTube</a></li>
+                          
+                      </ul>
+        </div>
+      
+      <div>
+        <div class="mb-4 text-sm font-bold uppercase">
+          Социальные сети        </div>
+
+        <div class="flex space-x-5">
+          <a
+            class="hidden"
+            href="https://facebook.com/Shazoo.ru"
+            title="Facebook"
+          ><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-facebook-square"></use></svg></a>
+          <a
+            href="https://t.me/weareshazoo"
+            title="Telegram"
+          ><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-telegram"></use></svg></a>
+          <a
+            href="https://twitter.com/weareshazoo"
+            title="Twitter"
+          ><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-twitter"></use></svg></a>
+          <a
+            href="https://vk.com/shazoo"
+            title="Vkontakte"
+          ><svg fill="currentColor" class="icon w-5 h-5"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#brands-vk"></use></svg></a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="px-2.5 py-4 border-t border-gray-800">
+    <div class="flex items-center justify-between w-full max-w-6xl gap-4 mx-auto">
+      <div class="flex items-center gap-4">
+        <svg fill="currentColor" class="icon w-24 text-gray-400 h-7" aria-label="Shazoo"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#custom-shazoo"></use></svg>        <div class="text-xs text-gray-400">Копирование материалов позволено только с разрешения редакции</div>
+      </div>
+
+      <div class="flex items-center gap-4">
+        <svg fill="currentColor" class="icon text-gray-100 text-opacity-50 transition-all cursor-pointer hover:text-opacity-70" data-footer-appearance="0" data-footer-action="toggle-mode"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-circle-half-stroke"></use></svg>        <svg fill="currentColor" class="icon text-gray-100 text-opacity-50 transition-all cursor-pointer hover:text-opacity-70" data-footer-appearance="1" data-footer-action="toggle-mode"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-sun"></use></svg>        <svg fill="currentColor" class="icon text-gray-100 text-opacity-50 transition-all cursor-pointer hover:text-opacity-70" data-footer-appearance="2" data-footer-action="toggle-mode"><use xlink:href="/assets/icons/sprite.svg?id=b146df5d18#solid-moon"></use></svg>      </div>
+    </div>
+  </div>
+  <div data-sx-footer-controller></div>
+</div>
+      </footer>
+    
+                </div>
+
+      <script
+      type="module"
+      src="https://shazoo.ru/assets/js/frontend/app-8kWT3pWr.js"
+    ></script>
+  
+  
+  
+  </body>
+
+</html>

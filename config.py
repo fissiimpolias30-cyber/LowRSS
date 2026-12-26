@@ -5,7 +5,7 @@ from pathlib import Path
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = BASE_DIR / "news.db"
 
-# URL проверены 2026-12-25: оба отвечают HTTP 200 и отдают корректный RSS 2.0.
+# URL проверены 2026-12-27: отвечают HTTP 200 и отдают корректный RSS/Atom.
 # OpenNET.ru сам ссылается на opennews_all_utf.rss как на общую ленту новостей.
 SOURCES = [
     {
@@ -17,6 +17,21 @@ SOURCES = [
         "name": "Kod.ru",
         "rss_url": "https://kod.ru/rss/",
         "site_url": "https://kod.ru/",
+    },
+    {
+        "name": "Overclockers.ru",
+        "rss_url": "https://overclockers.ru/rss/news.rss",
+        "site_url": "https://overclockers.ru/",
+    },
+    {
+        "name": "Shazoo.ru",
+        "rss_url": "https://shazoo.ru/feed/rss",
+        "site_url": "https://shazoo.ru/",
+    },
+    {
+        "name": "Igromania.ru",
+        "rss_url": "https://www.igromania.ru/rss/news.xml",
+        "site_url": "https://www.igromania.ru/",
     },
 ]
 

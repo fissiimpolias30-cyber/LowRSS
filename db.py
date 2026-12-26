@@ -10,10 +10,14 @@ from config import DEFAULT_DB, SOURCES
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    name     TEXT NOT NULL,
-    rss_url  TEXT NOT NULL,
-    site_url TEXT NOT NULL
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    rss_url       TEXT NOT NULL,
+    site_url      TEXT NOT NULL,
+    fetch_limit   INTEGER NOT NULL DEFAULT 10
+                  CHECK (fetch_limit BETWEEN 0 AND 50),
+    etag          TEXT,
+    last_modified TEXT
 );
 
 CREATE UNIQUE INDEX IF NOT EXISTS ux_sources_rss_url
@@ -84,16 +88,31 @@ _ARTICLE_MIGRATION_COLUMNS = (
     ("comments_fetched_at", "TEXT"),
 )
 
+_SOURCE_MIGRATION_COLUMNS = (
+    (
+        "fetch_limit",
+        "INTEGER NOT NULL DEFAULT 10 CHECK (fetch_limit BETWEEN 0 AND 50)",
+    ),
+    ("etag", "TEXT"),
+    ("last_modified", "TEXT"),
+)
+
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
-    # Миграция уже существующих баз, созданных до появления полного текста статей.
-    columns = {
+    # Миграция уже существующих баз, созданных до появления новых полей.
+    article_columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(articles)").fetchall()
     }
     for name, column_type in _ARTICLE_MIGRATION_COLUMNS:
-        if name not in columns:
+        if name not in article_columns:
             conn.execute(f"ALTER TABLE articles ADD COLUMN {name} {column_type}")
+    source_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(sources)").fetchall()
+    }
+    for name, column_type in _SOURCE_MIGRATION_COLUMNS:
+        if name not in source_columns:
+            conn.execute(f"ALTER TABLE sources ADD COLUMN {name} {column_type}")
     conn.commit()
 
 
@@ -114,8 +133,61 @@ def seed_sources(
 
 def get_sources(conn: sqlite3.Connection) -> list[sqlite3.Row]:
     return conn.execute(
-        "SELECT id, name, rss_url, site_url FROM sources ORDER BY id"
+        """
+        SELECT id, name, rss_url, site_url, fetch_limit, etag, last_modified
+        FROM sources
+        ORDER BY id
+        """
     ).fetchall()
+
+
+def get_source(conn: sqlite3.Connection, source_id: int) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT id, name, rss_url, site_url, fetch_limit, etag, last_modified
+        FROM sources
+        WHERE id = ?
+        """,
+        (source_id,),
+    ).fetchone()
+
+
+def update_source_limit(
+    conn: sqlite3.Connection, source_id: int, fetch_limit: int
+) -> bool:
+    """Обновляет лимит записей источника (0..50). False — источник не найден."""
+    if (
+        isinstance(fetch_limit, bool)
+        or not isinstance(fetch_limit, int)
+        or not 0 <= fetch_limit <= 50
+    ):
+        raise ValueError("fetch_limit должен быть целым числом от 0 до 50")
+    with conn:
+        cursor = conn.execute(
+            "UPDATE sources SET fetch_limit = ? WHERE id = ?",
+            (fetch_limit, source_id),
+        )
+    return cursor.rowcount > 0
+
+
+def update_source_conditional(
+    conn: sqlite3.Connection,
+    source_id: int,
+    *,
+    etag: str | None,
+    last_modified: str | None,
+) -> bool:
+    """Сохраняет валидаторы conditional GET после ответа 200."""
+    with conn:
+        cursor = conn.execute(
+            """
+            UPDATE sources
+            SET etag = ?, last_modified = ?
+            WHERE id = ?
+            """,
+            (etag, last_modified, source_id),
+        )
+    return cursor.rowcount > 0
 
 
 def article_exists(

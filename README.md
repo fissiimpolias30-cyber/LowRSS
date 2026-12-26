@@ -1,8 +1,10 @@
 # Мини-агрегатор RSS-новостей для Debian 12
 
-Python 3.11 + SQLite. `fetch.py` берёт последние 10 записей из RSS каждого источника
-и сохраняет их в `news.db`. `web.py` отдаёт минимальный локальный веб-интерфейс для
-чтения этой базы. На этапе загрузки RSS скачиваются только `robots.txt` и сами ленты:
+Python 3.11 + SQLite. `fetch.py` берёт последние записи из RSS каждого источника
+(лимит `sources.fetch_limit`, по умолчанию 10, диапазон 0..50; 0 — источник не
+опрашивается) и сохраняет их в `news.db`. `web.py` отдаёт минимальный локальный
+веб-интерфейс для чтения этой базы. На этапе загрузки RSS скачиваются только
+`robots.txt` и сами ленты:
 страница статьи загружается по требованию при открытии `/article/<id>` (один запрос,
 с проверкой `robots.txt`) и кэшируется в БД; изображения не скачиваются.
 
@@ -72,12 +74,26 @@ python3 web.py --host 0.0.0.0 --port 8765
 записи. Изменение `rss_url` уже существующего источника в `config.py` не перезаписывает
 строку в БД.
 
-Проверенные URL (2026-12-25, HTTP 200, RSS 2.0):
+Проверенные URL (2026-12-27, HTTP 200, RSS 2.0 / Atom 1.0):
 
 | Источник | RSS URL | Примечание |
 |---|---|---|
 | OpenNET.ru | `https://www.opennet.ru/opennews/opennews_all_utf.rss` | Актуальная общая лента новостей в UTF-8; именно на неё ссылается сайт OpenNET.ru. 40 записей в ленте. |
 | Kod.ru | `https://kod.ru/rss/` | 15 записей в ленте. |
+| Overclockers.ru | `https://overclockers.ru/rss/news.rss` | Раздел «Новости» (ссылка с главной страницы). 20 записей; отдаёт `ETag` и `Last-Modified`, поддерживает 304. |
+| Shazoo.ru | `https://shazoo.ru/feed/rss` | Atom-лента новостей. 20+ записей; без `ETag`/`Last-Modified`, 304 не поддерживается. |
+| Igromania.ru | `https://www.igromania.ru/rss/news.xml` | Публичная лента новостей «Kanobu.ru: пульс». 30 записей; без `ETag`, 304 не поддерживается. |
+
+Все пять источников разрешены для `User-Agent` агрегатора в `robots.txt`.
+
+Лимит записей на источник хранится в `sources.fetch_limit` (0..50) и меняется в
+веб-интерфейсе на странице `/settings` (блок «Настройки источников») или через API.
+Для проверки одного URL рекомендуется ставить лимит `1` — агрегатор заберёт только
+самую свежую запись. При повторных запусках `fetch.py` отправляет сохранённые
+`If-None-Match` / `If-Modified-Since`; ответ `304 Not Modified` не перепарсивается
+(в лог пишется `[RSS] <источник>: 304 Not Modified`, тело ответа не скачивается).
+После ответа `200` сохранённые `etag` и `last_modified` обновляются; если сервер
+валидаторы не присылает, лента обрабатывается как раньше.
 
 ## Веб-интерфейс
 
@@ -98,7 +114,11 @@ python3 web.py --host 0.0.0.0 --port 8765
   `<html>`, выбор хранится в `localStorage` под ключом `lowrss-theme`, при первом
   входе учитывается `prefers-color-scheme`; inline-скрипт в `<head>` применяет тему
   до отрисовки CSS);
-- кнопку «Обновить» и панель статуса.
+- кнопку «Обновить», панель статуса и ссылку «Настройки источников» на `/settings`.
+
+Страница `/settings` показывает блок «Настройки источников»: для каждого источника
+поле лимита записей `0..50`, кнопку «Сохранить» и подсказку: для проверки одного URL
+ставьте `1`. Значение сохраняется через `PATCH /api/sources/<id>`.
 
 Страница `/article/<id>` при первом открытии скачивает HTML статьи (1 запрос, таймаут,
 User-Agent, проверка `robots.txt` через `RobotsPolicy`), парсит его адаптером по домену
@@ -124,7 +144,11 @@ User-Agent, проверка `robots.txt` через `RobotsPolicy`), парси
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
+| GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
 | GET | `/health` | Проверка доступности сервера: `200` и `{"status": "ok"}` |
+| GET | `/api/sources` | Список источников с `fetch_limit`, `etag`, `last_modified` |
+| PATCH | `/api/sources/<id>` | Сохранить `{"fetch_limit": 0..50}`; `400` при невалидном значении, `404` для неизвестного id |
+| POST | `/api/sources/<id>/limit` | То же, что `PATCH /api/sources/<id>` (алиас) |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
 | POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `200` JSON с `comments` |
 | GET | `/api/netstat` | Текущая скорость сети: `rx_bps`, `tx_bps`, `rx_kib_s`, `tx_kib_s` |
@@ -141,10 +165,14 @@ User-Agent, проверка `robots.txt` через `RobotsPolicy`), парси
 
 ```sql
 CREATE TABLE sources (
-    id       INTEGER PRIMARY KEY AUTOINCREMENT,
-    name     TEXT NOT NULL,
-    rss_url  TEXT NOT NULL,
-    site_url TEXT NOT NULL
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    rss_url       TEXT NOT NULL,
+    site_url      TEXT NOT NULL,
+    fetch_limit   INTEGER NOT NULL DEFAULT 10
+                  CHECK (fetch_limit BETWEEN 0 AND 50),
+    etag          TEXT,
+    last_modified TEXT
 );
 CREATE UNIQUE INDEX ux_sources_rss_url ON sources (rss_url);
 
@@ -238,6 +266,9 @@ parse_comments(html, url) -> list[dict] | None  # None — комментари�
 |---|---|---|
 | OpenNET.ru | `#r_memo` — текст статьи и `<img src>`; `#vt_1_<id>` / `span[title^="всего:"]` — оценки; `b Обсуждение` + ссылка `(N)` — число комментариев; `table[id^="msgshow_"]`, `td.chdr`, `a.nick`, `td.ctxt` — комментарии | `content_text`, `image_urls` в порядке следования, `comments_count`, `reactions_json` (`plus`/`minus`/`score`); комментарии: автор, время (MSK, `+03:00`), текст, оценка комментария (`rating`) |
 | Kod.ru | `div[class^="NewsDetail_content__"]` — текст и `<img>`; карточки `figure.kg-bookmark-card` исключаются | `content_text`, `image_urls` в порядке следования; `comments_count` — `None` (на сайте комментарии вынесены в Telegram, `parse_comments` возвращает `None`), `reactions_json` — `{}` |
+| Overclockers.ru | `div.nl-text.material-content` (fallback `div.fr-view`) — текст и `<img>` | `content_text`, `image_urls` только из тела статьи; `comments_count` — `None` (комментарии подгружаются JS), `parse_comments` возвращает `None`, `reactions_json` — `{}` |
+| Shazoo.ru | `section.Entry__content` — текст и `<img>`; блоки `Related__entries`/`Related__entry` исключаются | `content_text`, `image_urls` без виджетов похожих материалов; `comments_count` — `None`, `parse_comments` возвращает `None`, `reactions_json` — `{}` |
+| Igromania.ru | `generic.py` | Страницы статей с этого окружения отдают HTTP 403 (проверка на реальной статье недоступна); RSS-лента доступна и сохраняется. |
 
 ## Счётчик скорости сети
 
@@ -320,18 +351,17 @@ sqlite3 -header -column news.db \
 ## Проверка
 
 ```bash
-python3 test_fetch.py       # 12 тестов
-python3 test_web.py         # 15 тестов
-python3 test_adapters.py    # 5 тестов
-# или всё сразу:
 python3 -m unittest -v test_fetch test_web test_adapters
 ```
 
-`test_fetch.py` проверяет: лимит 10 записей, повторный запуск без дублей, fallback по
-URL, robots.txt (запрет, 404), свежий кэш без сетевого запроса, перезагрузку устаревшего
-кэша, fallback на старый кэш при HTTP 503/HTML-ответе/таймауте с паузой 4 секунды,
-запись в `fetch_log` с `used_fallback_cache = 1`, пропуск только сломанного источника
-без кэша. Все HTTP-ответы в этих тестах поддельные, реальная сеть не используется.
+`test_fetch.py` проверяет: лимиты источника 0/1/10/50, conditional GET (отправку
+`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag` и
+`last_modified` при 200), новые источники и значения по умолчанию, повторный запуск без
+дублей, fallback по URL, robots.txt (запрет, 404), свежий кэш без сетевого запроса,
+перезагрузку устаревшего кэша, fallback на старый кэш при HTTP 503/HTML-ответе/таймауте
+с паузой 4 секунды, запись в `fetch_log` с `used_fallback_cache = 1`, пропуск только
+сломанного источника без кэша. Все HTTP-ответы в этих тестах поддельные, реальная сеть
+не используется.
 
 `test_web.py` поднимает настоящий `ThreadingHTTPServer` на `127.0.0.1:0` с временной БД,
 подменённым фоновым runner, тестовым `/proc/net/dev` и фейковым HTTP-клиентом для статей:
@@ -343,9 +373,10 @@ URL, robots.txt (запрет, 404), свежий кэш без сетевого
 после неё, `GET /api/log`, форматирование TTY-статуса и событий логгера, отсутствие
 спама `/api/netstat` в логе, кнопку темы и тёмную палитру CSS.
 
-`test_adapters.py` проверяет адаптеры OpenNET.ru и Kod.ru на HTML-фикстурах из
-`tests/fixtures/`: текст статьи, порядок картинок, число комментариев, оценки статьи
-и комментариев OpenNET, отсутствие комментариев у Kod.ru.
+`test_adapters.py` проверяет адаптеры OpenNET.ru, Kod.ru, Overclockers.ru и Shazoo.ru
+на HTML-фикстурах из `tests/fixtures/`: текст статьи, порядок картинок, число
+комментариев, оценки статьи и комментариев OpenNET, отсутствие комментариев у Kod.ru,
+очистку от навигации/блоков похожих материалов у Overclockers.ru и Shazoo.ru.
 
 Ручная проверка на реальной базе:
 

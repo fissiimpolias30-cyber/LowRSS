@@ -262,8 +262,87 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("prefers-color-scheme", text)
         self.assertIn('/static/style.css', text)
         self.assertIn('/static/app.js', text)
+        self.assertIn('href="/settings"', text)
+        self.assertIn("Настройки источников", text)
         self.assertNotIn("cdn.", text.lower())
         self.assertNotIn("fonts.googleapis", text.lower())
+
+    def test_settings_page_and_api_sources(self) -> None:
+        status, headers, body = self.request("GET", "/settings")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"))
+        text = body.decode("utf-8")
+        self.assertIn("Настройки источников", text)
+        self.assertIn("Тест Источник", text)
+        self.assertIn("Для проверки одного URL ставьте 1", text)
+        self.assertIn('min="0" max="50"', text)
+        self.assertIn('value="10"', text)
+        self.assertIn("source-limit-form", text)
+        self.assertIn("lowrss-theme", text)
+
+        status, data = self.get_json("/api/sources")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        source = data["sources"][0]
+        self.assertEqual(source["name"], "Тест Источник")
+        self.assertEqual(source["fetch_limit"], 10)
+        self.assertIsNone(source["etag"])
+        self.assertIsNone(source["last_modified"])
+
+    def test_patch_and_post_source_limit_update(self) -> None:
+        for value in (0, 1, 50):
+            body = json.dumps({"fetch_limit": value}).encode("utf-8")
+            status, _headers, raw = self.request(
+                "PATCH", "/api/sources/1", body=body
+            )
+            payload = json.loads(raw.decode("utf-8"))
+            self.assertEqual(status, 200)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["fetch_limit"], value)
+            self.assertEqual(payload["source"]["fetch_limit"], value)
+            conn = db.connect(self.db_path)
+            try:
+                row = db.get_source(conn, 1)
+            finally:
+                conn.close()
+            assert row is not None
+            self.assertEqual(row["fetch_limit"], value)
+
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources/1/limit",
+            body=json.dumps({"fetch_limit": 7}).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["fetch_limit"], 7)
+
+    def test_source_limit_validation_and_404(self) -> None:
+        bad_payloads = [
+            b"",
+            b"not json",
+            b"{}",
+            b'{"fetch_limit": -1}',
+            b'{"fetch_limit": 51}',
+            b'{"fetch_limit": "10"}',
+            b'{"fetch_limit": true}',
+            b'{"fetch_limit": 1.5}',
+        ]
+        for body in bad_payloads:
+            with self.subTest(body=body):
+                status, _headers, raw = self.request(
+                    "PATCH", "/api/sources/1", body=body
+                )
+                self.assertEqual(status, 400)
+                payload = json.loads(raw.decode("utf-8"))
+                self.assertIn("error", payload)
+
+        status, _headers, raw = self.request(
+            "PATCH",
+            "/api/sources/999",
+            body=b'{"fetch_limit": 1}',
+        )
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "source not found")
 
     def test_health_returns_200_and_ok_json(self) -> None:
         status, headers, body = self.request("GET", "/health")
@@ -588,6 +667,16 @@ class WebSmokeTest(unittest.TestCase):
                         "new": 1,
                         "skipped": 2,
                     },
+                    {
+                        "source": "Overclockers.ru",
+                        "ok": True,
+                        "not_modified": True,
+                    },
+                    {
+                        "source": "Igromania.ru",
+                        "ok": True,
+                        "disabled": True,
+                    },
                     {"source": "Kod.ru", "ok": False, "error": "HTTP 500"},
                 ],
             }
@@ -605,6 +694,10 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("[REFRESH] POST /api/refresh: старт", text)
         self.assertIn(
             "[RSS] OpenNET.ru: получено 3, новых 1, пропущено 2", text
+        )
+        self.assertIn("[RSS] Overclockers.ru: 304 Not Modified", text)
+        self.assertIn(
+            "[RSS] Igromania.ru: пропущен (fetch_limit=0)", text
         )
         self.assertIn("[RSS] Kod.ru: ошибка HTTP 500", text)
         self.assertIn("[REFRESH] POST /api/refresh: финиш", text)

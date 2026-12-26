@@ -98,8 +98,11 @@ class RateLimitedHttpClient:
                 now = self._clock()
         self._last_request[host] = now
 
-    def get(self, url: str) -> HttpResponse:
+    def get(
+        self, url: str, *, headers: Mapping[str, str] | None = None
+    ) -> HttpResponse:
         current = url
+        request_headers = dict(headers) if headers else None
         for _ in range(MAX_REDIRECTS + 1):
             self._throttle(current)
             try:
@@ -107,6 +110,7 @@ class RateLimitedHttpClient:
                     current,
                     timeout=self.timeout,
                     allow_redirects=False,
+                    headers=request_headers,
                 )
             except requests.RequestException as exc:
                 raise FetchError(f"сетевая ошибка: {exc}") from exc
@@ -617,6 +621,7 @@ class RunStats:
     duration: float = 0.0
     feeds_ok: int = 0
     feeds_failed: int = 0
+    not_modified: int = 0
     failures: list[SourceFailure] = field(default_factory=list)
     fallbacks: list[RobotsFallback] = field(default_factory=list)
     sources: list[dict[str, Any]] = field(default_factory=list)
@@ -636,6 +641,7 @@ class RunStats:
             "avg_speed_kib_s": round(self.avg_speed_kib_s, 2),
             "feeds_ok": self.feeds_ok,
             "feeds_failed": self.feeds_failed,
+            "not_modified": self.not_modified,
             "failures": [asdict(failure) for failure in self.failures],
             "fallbacks": [asdict(fallback) for fallback in self.fallbacks],
             "sources": list(self.sources),
@@ -681,6 +687,27 @@ def _fetch_source(
 ) -> None:
     name = source["name"]
     feed_url = source["rss_url"]
+    raw_limit = source.get("fetch_limit")
+    try:
+        source_limit = int(raw_limit) if raw_limit is not None else items_per_feed
+    except (TypeError, ValueError):
+        source_limit = items_per_feed
+    source_limit = max(0, min(50, source_limit))
+
+    if source_limit == 0:
+        stats.sources.append(
+            {
+                "source": name,
+                "ok": True,
+                "disabled": True,
+                "received": 0,
+                "new": 0,
+                "skipped": 0,
+            }
+        )
+        if verbose:
+            print(f"[RSS] {name}: пропущен (fetch_limit=0)")
+        return
 
     def fail(stage: str, message: str, used_fallback: bool = False) -> None:
         stats.feeds_failed += 1
@@ -717,18 +744,58 @@ def _fetch_source(
         )
         return
 
+    request_headers: dict[str, str] = {}
+    if source.get("etag"):
+        request_headers["If-None-Match"] = str(source["etag"])
+    if source.get("last_modified"):
+        request_headers["If-Modified-Since"] = str(source["last_modified"])
+
     try:
-        response = client.get(feed_url)
-        if response.status_code != 200:
-            raise FetchError(f"HTTP {response.status_code}")
-        parsed = feedparser.parse(response.content)
-        if parsed.bozo and not parsed.entries:
-            raise FetchError(f"не удалось разобрать RSS: {parsed.get('bozo_exception')}")
+        response = client.get(feed_url, headers=request_headers or None)
     except Exception as exc:
         fail("rss", str(exc), decision.used_fallback_cache)
         return
 
-    entries = list(parsed.entries[:items_per_feed])
+    if response.status_code == 304:
+        stats.feeds_ok += 1
+        stats.not_modified += 1
+        stats.sources.append(
+            {
+                "source": name,
+                "ok": True,
+                "not_modified": True,
+                "received": 0,
+                "new": 0,
+                "skipped": 0,
+            }
+        )
+        if verbose:
+            print(f"[RSS] {name}: 304 Not Modified")
+        return
+
+    if response.status_code != 200:
+        fail("rss", f"HTTP {response.status_code}", decision.used_fallback_cache)
+        return
+
+    try:
+        parsed = feedparser.parse(response.content)
+        if parsed.bozo and not parsed.entries:
+            raise FetchError(f"не удалось разобрать RSS: {parsed.get('bozo_exception')}")
+        new_etag = _header_value(response.headers, "ETag") or None
+        new_last_modified = (
+            _header_value(response.headers, "Last-Modified") or None
+        )
+        db.update_source_conditional(
+            conn,
+            int(source["id"]),
+            etag=new_etag,
+            last_modified=new_last_modified,
+        )
+    except Exception as exc:
+        fail("rss", str(exc), decision.used_fallback_cache)
+        return
+
+    entries = list(parsed.entries[:source_limit])
     received = len(entries)
     new = 0
     skipped = 0

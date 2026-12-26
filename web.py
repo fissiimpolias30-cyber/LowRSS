@@ -37,6 +37,8 @@ from config import (
 STATIC_DIR = BASE_DIR / "static"
 ARTICLE_PATH_RE = re.compile(r"^/article/(\d+)/?$")
 ARTICLE_COMMENTS_RE = re.compile(r"^/api/article/(\d+)/comments$")
+SOURCE_PATH_RE = re.compile(r"^/api/sources/(\d+)$")
+SOURCE_LIMIT_POST_RE = re.compile(r"^/api/sources/(\d+)/limit$")
 MAX_ARTICLE_BYTES = 5 * 1024 * 1024
 NETSTAT_PROC_PATH = Path("/proc/net/dev")
 STATIC_FILES = {
@@ -223,7 +225,11 @@ class RefreshManager:
                 if not isinstance(item, Mapping):
                     continue
                 source = item.get("source", "?")
-                if item.get("ok"):
+                if item.get("not_modified"):
+                    self._emit(f"[RSS] {source}: 304 Not Modified")
+                elif item.get("disabled"):
+                    self._emit(f"[RSS] {source}: пропущен (fetch_limit=0)")
+                elif item.get("ok"):
                     self._emit(
                         f"[RSS] {source}: получено {int(item.get('received', 0))}, "
                         f"новых {int(item.get('new', 0))}, "
@@ -814,6 +820,7 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
       </div>
       <div class="topbar-actions">
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <a class="back-link" href="/settings">Настройки источников</a>
 {THEME_BUTTON_HTML}
         <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
       </div>
@@ -833,6 +840,86 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
 
   <footer class="footer">
     Данные: локальная SQLite-база news.db. Внешние CDN, шрифты и скрипты не используются.
+  </footer>
+</body>
+</html>
+"""
+
+
+def source_to_dict(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(row["id"]),
+        "name": row["name"],
+        "rss_url": row["rss_url"],
+        "site_url": row["site_url"],
+        "fetch_limit": int(row["fetch_limit"]),
+        "etag": row["etag"],
+        "last_modified": row["last_modified"],
+    }
+
+
+def _source_settings_html(row: Mapping[str, Any]) -> str:
+    source_id = int(row["id"])
+    name = html.escape(str(row["name"]), quote=True)
+    rss_url = html.escape(str(row["rss_url"]), quote=True)
+    site_url = html.escape(str(row["site_url"]), quote=True)
+    fetch_limit = int(row["fetch_limit"])
+    return f"""      <form class="source-limit-form" data-source-id="{source_id}">
+        <div class="source-info">
+          <strong class="source-name">{name}</strong>
+          <a class="source-url" href="{rss_url}" target="_blank" rel="noopener noreferrer">{rss_url}</a>
+          <span class="source-site">Сайт: <a href="{site_url}" target="_blank" rel="noopener noreferrer">{site_url}</a></span>
+        </div>
+        <label class="source-limit-label">Записей на запуск:
+          <input class="source-limit-input" type="number" name="fetch_limit" min="0" max="50" step="1" value="{fetch_limit}" required>
+        </label>
+        <button class="refresh-button" type="submit">Сохранить</button>
+        <span class="source-limit-status" role="status"></span>
+      </form>"""
+
+
+def render_settings(sources: list[Mapping[str, Any]]) -> str:
+    rows_html = "\n".join(_source_settings_html(row) for row in sources)
+    if not rows_html:
+        rows_html = '<p class="empty">Источников пока нет.</p>'
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Настройки источников — Новости</title>
+  <link rel="icon" href="data:,">
+{THEME_INIT_SCRIPT}
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1><a class="brand-link" href="/">Новости</a></h1>
+        <p class="subtitle">Настройки источников</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <a class="back-link" href="/">← К ленте</a>
+{THEME_BUTTON_HTML}
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="settings-panel" aria-label="Настройки источников">
+      <h2 class="comments-title">Настройки источников</h2>
+      <p class="settings-note">Лимит записей на источник: от 0 до 50. 0 — источник не опрашивается. Для проверки одного URL ставьте 1.</p>
+      <div class="settings-list">
+{rows_html}
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    Изменения сохраняются в таблицу sources локальной SQLite-базы news.db.
   </footer>
 </body>
 </html>
@@ -1136,16 +1223,59 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 "text/plain; charset=utf-8",
             )
 
-    def _read_optional_body(self) -> None:
+    def _read_optional_body(self) -> bytes:
         raw_length = self.headers.get("Content-Length")
         if not raw_length:
-            return
+            return b""
         try:
             length = int(raw_length)
         except ValueError:
+            return b""
+        if length <= 0:
+            return b""
+        return self.rfile.read(min(length, 1_000_000))
+
+    def _parse_fetch_limit(self, body: bytes) -> tuple[int | None, str | None]:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None, "ожидается JSON вида {\"fetch_limit\": 10}"
+        if not isinstance(payload, dict) or "fetch_limit" not in payload:
+            return None, "поле fetch_limit обязательно"
+        value = payload["fetch_limit"]
+        if (
+            isinstance(value, bool)
+            or not isinstance(value, int)
+            or not 0 <= value <= 50
+        ):
+            return None, "fetch_limit должен быть целым числом от 0 до 50"
+        return value, None
+
+    def _update_source_limit(self, source_id: int, body: bytes) -> None:
+        fetch_limit, error = self._parse_fetch_limit(body)
+        if error is not None or fetch_limit is None:
+            self._send_json(400, {"error": error or "некорректный fetch_limit"})
             return
-        if length > 0:
-            self.rfile.read(min(length, 1_000_000))
+        conn = db.connect(self.server.db_path)
+        try:
+            updated = db.update_source_limit(conn, source_id, fetch_limit)
+            row = db.get_source(conn, source_id) if updated else None
+        finally:
+            conn.close()
+        if row is None:
+            self._send_json(
+                404, {"error": "source not found", "source_id": source_id}
+            )
+            return
+        source = source_to_dict(row)
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "source": source,
+                "fetch_limit": source["fetch_limit"],
+            },
+        )
 
     def _query_limit(
         self, query: str, *, default: int, maximum: int = 500
@@ -1178,6 +1308,25 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             status = self.server.refresh.status()
             body = render_index(articles, status).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
+            return
+
+        if path == "/settings":
+            conn = db.connect(self.server.db_path)
+            try:
+                sources = [dict(row) for row in db.get_sources(conn)]
+            finally:
+                conn.close()
+            body = render_settings(sources).encode("utf-8")
+            self._send_bytes(200, body, "text/html; charset=utf-8")
+            return
+
+        if path == "/api/sources":
+            conn = db.connect(self.server.db_path)
+            try:
+                sources = [source_to_dict(row) for row in db.get_sources(conn)]
+            finally:
+                conn.close()
+            self._send_json(200, {"sources": sources, "count": len(sources)})
             return
 
         if path == "/health":
@@ -1251,9 +1400,23 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
     def do_HEAD(self) -> None:
         self._handle_get()
 
+    def do_PATCH(self) -> None:
+        parsed = urlparse(self.path)
+        body = self._read_optional_body()
+        source_match = SOURCE_PATH_RE.match(parsed.path)
+        if source_match:
+            self._update_source_limit(int(source_match.group(1)), body)
+            return
+        self._send_not_found(parsed.path)
+
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        self._read_optional_body()
+        body = self._read_optional_body()
+
+        source_limit_match = SOURCE_LIMIT_POST_RE.match(parsed.path)
+        if source_limit_match:
+            self._update_source_limit(int(source_limit_match.group(1)), body)
+            return
 
         comments_match = ARTICLE_COMMENTS_RE.match(parsed.path)
         if comments_match:
