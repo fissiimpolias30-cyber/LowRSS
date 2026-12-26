@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 
-from .dom import Node, images_in, parse_html, text_of
+from .dom import Node, images_in, parse_html, render_safe_html, text_of
 
 _VOTES_RE = re.compile(r"([+-]?\d+)\s*/\s*([+-]?\d+)")
 _DISCUSSION_COUNT_RE = re.compile(
@@ -61,6 +61,7 @@ def parse_article(html: str, url: str) -> dict[str, object]:
     node = _article_node(root)
     return {
         "content_text": text_of(node),
+        "content_html": render_safe_html(node, url),
         "image_urls": images_in(node, url),
         "comments_count": _comments_count(root, html),
         "reactions_json": json.dumps(_article_reactions(root), ensure_ascii=False),

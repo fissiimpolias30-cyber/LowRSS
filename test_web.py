@@ -713,6 +713,248 @@ class WebSmokeTest(unittest.TestCase):
         self.assertNotIn("https://", text)
         self.assertNotIn("@import", text)
 
+    def _insert_cached_article(
+        self,
+        *,
+        guid: str,
+        title: str,
+        content_text: str = "",
+        content_html: str = "",
+        url: str = "https://example.test/news/cached",
+    ) -> int:
+        conn = db.connect(self.db_path)
+        try:
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": 1,
+                        "guid": guid,
+                        "url": url,
+                        "title": title,
+                        "summary": "Анонс.",
+                        "published_at": "2026-12-26T09:00:00+00:00",
+                        "fetched_at": "2026-12-26T09:01:00+00:00",
+                        "content_text": None,
+                        "image_urls_json": "[]",
+                        "comments_count": 0,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            article_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = ?", (guid,)
+                ).fetchone()[0]
+            )
+            db.update_article_full(
+                conn,
+                article_id,
+                content_text=content_text,
+                content_html=content_html,
+                image_urls_json="[]",
+                comments_count=0,
+                reactions_json="{}",
+                article_fetched_at="2026-12-26T09:02:00+00:00",
+            )
+        finally:
+            conn.close()
+        return article_id
+
+    def test_api_articles_returns_is_read_and_index_shows_new_badge(self) -> None:
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 2)
+        for article in data["articles"]:
+            self.assertEqual(article["is_read"], 0)
+            self.assertIsNone(article["read_at"])
+
+        status, _headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn("news-card is-unread", text)
+        self.assertIn('<span class="badge-new">Новое</span>', text)
+        self.assertIn('id="mark-all-read-btn"', text)
+
+    def test_open_article_marks_it_read_and_keeps_read_at(self) -> None:
+        article_id = self._insert_cached_article(
+            guid="cached-read",
+            title="Статья для отметки прочтения",
+            content_text="Текст статьи.",
+            content_html="<p>Текст статьи.</p>",
+            url="https://example.test/news/cached-read",
+        )
+
+        status, _headers, _body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        assert row is not None
+        self.assertEqual(row["is_read"], 1)
+        self.assertTrue(row["read_at"])
+        first_read_at = row["read_at"]
+
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        article = next(
+            item for item in data["articles"] if item["id"] == article_id
+        )
+        self.assertEqual(article["is_read"], 1)
+        self.assertEqual(article["read_at"], first_read_at)
+
+        # Повторное открытие не перезаписывает время первого прочтения.
+        conn = db.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE articles SET read_at = ? WHERE id = ?",
+                    ("2026-01-01T00:00:00+00:00", article_id),
+                )
+        finally:
+            conn.close()
+        status, _headers, _body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        assert row is not None
+        self.assertEqual(row["is_read"], 1)
+        self.assertEqual(row["read_at"], "2026-01-01T00:00:00+00:00")
+
+    def test_mark_all_read_api_clears_new_badges(self) -> None:
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        self.assertTrue(all(item["is_read"] == 0 for item in data["articles"]))
+
+        status, _headers, body = self.request(
+            "POST", "/api/articles/read-all"
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["updated"], 2)
+
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        self.assertTrue(all(item["is_read"] == 1 for item in data["articles"]))
+        self.assertTrue(all(item["read_at"] for item in data["articles"]))
+
+        status, _headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertNotIn("news-card is-unread", text)
+        self.assertNotIn('class="badge-new"', text)
+
+        status, _headers, body = self.request(
+            "POST", "/api/articles/read-all"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body.decode("utf-8"))["updated"], 0)
+
+    def test_article_render_preserves_formatting_and_escapes_dangerous_html(
+        self,
+    ) -> None:
+        rich_html = (
+            "<p>Вступление со <strong>смыслом</strong>.</p>"
+            "<pre><code>def f(x):\n    return x &lt; 2</code></pre>"
+            "<ul><li>Первый пункт</li><li>Второй пункт</li></ul>"
+            "<ol><li>Шаг один</li></ol>"
+            "<blockquote><p>Цитата из источника.</p></blockquote>"
+            "<table><thead><tr><th>Схема</th><th>Значение</th></tr></thead>"
+            "<tbody><tr><td>A</td><td>1</td></tr></tbody></table>"
+            '<script>alert("xss")</script>'
+            '<p onclick="evil()">Видимый текст '
+            '<img src="x" onerror="alert(1)">'
+            '<span style="color:red">стиль</span>'
+            '<a href="javascript:alert(1)">ссылка</a></p>'
+        )
+        article_id = self._insert_cached_article(
+            guid="cached-rich",
+            title="Статья с кодом и таблицей",
+            content_text="Вступление со смыслом.",
+            content_html=rich_html,
+            url="https://example.test/news/cached-rich",
+        )
+
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+
+        self.assertIn("<pre><code>def f(x):\n    return x &lt; 2</code></pre>", text)
+        self.assertIn("<ul><li>Первый пункт</li><li>Второй пункт</li></ul>", text)
+        self.assertIn("<ol><li>Шаг один</li></ol>", text)
+        self.assertIn("<blockquote><p>Цитата из источника.</p></blockquote>", text)
+        self.assertIn("<table>", text)
+        self.assertIn("<th>Схема</th>", text)
+        self.assertIn("<td>1</td>", text)
+        self.assertIn("Видимый текст", text)
+        self.assertIn("стиль", text)
+
+        self.assertNotIn('alert("xss")', text)
+        self.assertNotIn("onclick", text.lower())
+        self.assertNotIn("onerror", text.lower())
+        self.assertNotIn("javascript:", text.lower())
+        self.assertNotIn("color:red", text)
+
+
+class MigrationTest(unittest.TestCase):
+    def test_init_db_adds_is_read_read_at_and_content_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "old.db"
+            conn = db.connect(db_path)
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE articles (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        source_id INTEGER NOT NULL,
+                        guid TEXT NOT NULL,
+                        url TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        summary TEXT,
+                        published_at TEXT,
+                        fetched_at TEXT NOT NULL,
+                        content_text TEXT,
+                        image_urls_json TEXT NOT NULL DEFAULT '[]',
+                        comments_count INTEGER,
+                        reactions_json TEXT NOT NULL DEFAULT '{}'
+                    );
+                    INSERT INTO articles (
+                        source_id, guid, url, title, fetched_at
+                    ) VALUES (1, 'legacy', 'https://example.test/legacy',
+                              'Старая', '2026-12-25T00:00:00+00:00');
+                    """
+                )
+                conn.commit()
+                db.init_db(conn)
+
+                columns = {
+                    row["name"]
+                    for row in conn.execute(
+                        "PRAGMA table_info(articles)"
+                    ).fetchall()
+                }
+                self.assertIn("is_read", columns)
+                self.assertIn("read_at", columns)
+                self.assertIn("content_html", columns)
+
+                row = conn.execute(
+                    "SELECT is_read, read_at, content_html FROM articles "
+                    "WHERE guid = 'legacy'"
+                ).fetchone()
+                assert row is not None
+                self.assertEqual(row["is_read"], 0)
+                self.assertIsNone(row["read_at"])
+                self.assertIsNone(row["content_html"])
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -170,7 +170,11 @@
   }
 
   function createArticleCard(article) {
-    const card = makeElement("article", "news-card");
+    const isRead = Boolean(article.is_read);
+    const card = makeElement(
+      "article",
+      isRead ? "news-card" : "news-card is-unread"
+    );
     card.dataset.articleId = String(article.id);
 
     const main = makeElement("div", "news-main");
@@ -182,6 +186,9 @@
     const source = makeElement("span", "source", article.source || "");
     meta.appendChild(time);
     meta.appendChild(source);
+    if (!isRead) {
+      meta.appendChild(makeElement("span", "badge-new", "Новое"));
+    }
 
     const titleRow = makeElement("div", "news-title-row");
     const title = makeElement("h2", "news-title");
@@ -381,6 +388,27 @@
     });
   }
 
+  function setupMarkAllReadButton() {
+    const button = document.getElementById("mark-all-read-btn");
+    if (!button) {
+      return;
+    }
+    button.addEventListener("click", async function () {
+      button.disabled = true;
+      try {
+        await getJson("/api/articles/read-all", { method: "POST" });
+        await loadArticles();
+      } catch (error) {
+        if (statusLine) {
+          statusLine.textContent =
+            "Статус: не удалось отметить прочитанными — " + error.message;
+        }
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   function setupSourceSettings() {
     const forms = document.querySelectorAll(".source-limit-form");
     if (!forms.length) {
@@ -433,7 +461,15 @@
       window.setInterval(pollNetstat, 2000);
     }
     setupCommentsButton();
+    setupMarkAllReadButton();
     setupSourceSettings();
+    if (feed) {
+      window.addEventListener("pageshow", function (event) {
+        if (event.persisted) {
+          loadArticles();
+        }
+      });
+    }
     if (!refreshButton || !statusLine) {
       return;
     }

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from .dom import Node, images_in, parse_html, text_of
+from .dom import Node, images_in, parse_html, render_safe_html, text_of
 
 
 def _is_related(node: Node) -> bool:
@@ -30,6 +30,7 @@ def parse_article(html: str, url: str) -> dict[str, object]:
     node = _content_node(root)
     return {
         "content_text": text_of(node, skip=_is_related),
+        "content_html": render_safe_html(node, url, skip=_is_related),
         "image_urls": images_in(node, url, skip=_is_related),
         "comments_count": None,
         "reactions_json": json.dumps({}, ensure_ascii=False),

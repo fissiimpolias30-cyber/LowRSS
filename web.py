@@ -22,6 +22,7 @@ from typing import Any, Callable, Mapping
 from urllib.parse import parse_qs, urlparse
 
 import adapters
+from adapters.dom import sanitize_html
 import db
 import fetch as fetch_module
 from config import (
@@ -558,6 +559,7 @@ class ArticleService:
             return row, f"ошибка разбора статьи: {exc}"
 
         content_text = str(parsed.get("content_text") or "")
+        content_html = str(parsed.get("content_html") or "")
         images = parsed.get("image_urls") or []
         existing_images = str(row.get("image_urls_json") or "[]")
         image_urls_json = (
@@ -578,6 +580,7 @@ class ArticleService:
                 conn,
                 article_id,
                 content_text=content_text,
+                content_html=content_html,
                 image_urls_json=image_urls_json,
                 comments_count=comments_count,
                 reactions_json=reactions,
@@ -700,6 +703,8 @@ def article_to_view(row: dict[str, Any]) -> dict[str, Any]:
         "display_date": format_display_date(row["published_at"] or row["fetched_at"]),
         "comments_count": row["comments_count"],
         "has_images": row["image_urls_json"] not in _IMAGE_JSON_EMPTY,
+        "is_read": int(row.get("is_read") or 0),
+        "read_at": row.get("read_at"),
     }
 
 
@@ -725,11 +730,15 @@ def _card_html(article: dict[str, Any]) -> str:
         summary = html.escape(str(article["summary"]), quote=True)
         summary_html = f'\n        <p class="summary">{summary}</p>'
 
-    return f"""      <article class="news-card" data-article-id="{int(article['id'])}">
+    is_read = bool(int(article.get("is_read") or 0))
+    card_class = "news-card" if is_read else "news-card is-unread"
+    new_badge = "" if is_read else '\n            <span class="badge-new">Новое</span>'
+
+    return f"""      <article class="{card_class}" data-article-id="{int(article['id'])}">
         <div class="news-main">
           <div class="news-meta">
             <time datetime="{published_at}">{display_date}</time>
-            <span class="source">{source}</span>
+            <span class="source">{source}</span>{new_badge}
           </div>
           <div class="news-title-row">
             <h2 class="news-title"><a href="/article/{int(article['id'])}">{title}</a></h2>
@@ -831,6 +840,9 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
     <section class="status-panel" aria-live="polite">
       <p id="refresh-status" class="status-line">{html.escape(status_text(status))}</p>
       <p id="last-result" class="last-result">{html.escape(describe_last_result(status.get("last_result")))}</p>
+      <div class="status-actions">
+        <button id="mark-all-read-btn" class="mark-all-button" type="button">Отметить все прочитанными</button>
+      </div>
     </section>
 
     <section id="feed" class="feed" aria-label="Лента новостей">
@@ -1000,22 +1012,31 @@ def render_article_page(
     href = html.escape(url, quote=True)
 
     content_text = str(row.get("content_text") or "")
-    paragraphs = [
-        p.strip()
-        for p in re.split(r"\n{2,}", content_text)
-        if p.strip()
-    ]
-    if paragraphs:
-        content_html = "\n".join(
-            f'      <p>{html.escape(paragraph)}</p>' for paragraph in paragraphs
-        )
+    raw_content_html = str(row.get("content_html") or "")
+    safe_content_html = (
+        sanitize_html(raw_content_html, url)
+        if raw_content_html.strip()
+        else ""
+    )
+    if safe_content_html.strip():
+        content_html = f"      {safe_content_html}"
     else:
-        summary = str(row.get("summary") or "").strip()
-        content_html = (
-            f'      <p>{html.escape(summary)}</p>'
-            if summary
-            else '      <p class="article-empty">Текст статьи не извлечён.</p>'
-        )
+        paragraphs = [
+            p.strip()
+            for p in re.split(r"\n{2,}", content_text)
+            if p.strip()
+        ]
+        if paragraphs:
+            content_html = "\n".join(
+                f'      <p>{html.escape(paragraph)}</p>' for paragraph in paragraphs
+            )
+        else:
+            summary = str(row.get("summary") or "").strip()
+            content_html = (
+                f'      <p>{html.escape(summary)}</p>'
+                if summary
+                else '      <p class="article-empty">Текст статьи не извлечён.</p>'
+            )
 
     error_html = ""
     if error:
@@ -1351,6 +1372,17 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             except ArticleNotFound:
                 self._send_not_found(path)
                 return
+            if not int(row.get("is_read") or 0):
+                read_at = utc_now_iso()
+                conn = db.connect(self.server.db_path)
+                try:
+                    updated = db.mark_article_read(conn, article_id, read_at)
+                finally:
+                    conn.close()
+                if updated:
+                    row = dict(row)
+                    row["is_read"] = 1
+                    row["read_at"] = read_at
             body = render_article_page(row, error).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
             return
@@ -1434,6 +1466,15 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             self._send_json(200, result)
+            return
+
+        if parsed.path == "/api/articles/read-all":
+            conn = db.connect(self.server.db_path)
+            try:
+                updated = db.mark_all_articles_read(conn, utc_now_iso())
+            finally:
+                conn.close()
+            self._send_json(200, {"ok": True, "updated": updated})
             return
 
         if parsed.path != "/api/refresh":

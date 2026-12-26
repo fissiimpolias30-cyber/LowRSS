@@ -51,6 +51,44 @@ class OpenNetAdapterTest(unittest.TestCase):
             json.loads(result["reactions_json"]),
             {"plus": 16, "minus": 8, "score": 8},
         )
+        content_html = result["content_html"]
+        self.assertIn("<p>Проект VioletOS развивает", content_html)
+        self.assertNotIn("<script", content_html.lower())
+        self.assertNotIn("onclick", content_html.lower())
+
+    def test_content_html_preserves_code_lists_tables_and_escapes_html(
+        self,
+    ) -> None:
+        html = """
+        <html><body><table><tr><td id="r_memo">
+        <p>Вступление</p>
+        <pre><code>line 1
+    line 2 &lt;tag&gt;</code></pre>
+        <ul><li>Пункт</li></ul>
+        <table><tr><th>Колонка</th></tr><tr><td>Значение</td></tr></table>
+        <blockquote>Цитата</blockquote>
+        <p onclick="evil()">Опасный <span style="color:red">текст</span>
+        <script>alert(1)</script><img src="x" onerror="alert(1)"></p>
+        </td></tr></table></body></html>
+        """
+        result = opennet.parse_article(html, OPENNET_URL)
+        content_html = result["content_html"]
+
+        self.assertIn(
+            "<pre><code>line 1\n    line 2 &lt;tag&gt;</code></pre>",
+            content_html,
+        )
+        self.assertIn("<ul><li>Пункт</li></ul>", content_html)
+        self.assertIn("<table>", content_html)
+        self.assertIn("<th>Колонка</th>", content_html)
+        self.assertIn("<td>Значение</td>", content_html)
+        self.assertIn("<blockquote>Цитата</blockquote>", content_html)
+        self.assertIn("<p>Опасный текст</p>", content_html)
+        self.assertNotIn("alert(1)", content_html)
+        self.assertNotIn("onclick", content_html.lower())
+        self.assertNotIn("onerror", content_html.lower())
+        self.assertNotIn("color:red", content_html)
+        self.assertNotIn("<style", content_html.lower())
 
     def test_parse_comments_extracts_authors_ratings_and_text(self) -> None:
         comments = opennet.parse_comments(self.html, OPENNET_URL)
@@ -96,6 +134,30 @@ class KodRuAdapterTest(unittest.TestCase):
         )
         self.assertIsNone(result["comments_count"])
         self.assertEqual(json.loads(result["reactions_json"]), {})
+        content_html = result["content_html"]
+        self.assertIn("<p>Инсайдер Сонни Диксон", content_html)
+        self.assertIn("Макет — это муляж", content_html)
+        self.assertNotIn("Новые iPhone весной 2027 года", content_html)
+        self.assertNotIn("Теги:", content_html)
+        self.assertNotIn("kg-bookmark", content_html)
+
+    def test_content_html_sanitizes_script_and_styles(self) -> None:
+        html = """
+        <html><body><article>
+          <div class="NewsDetail_content__test">
+            <p style="color:red" onclick="evil()">Абзац</p>
+            <pre><code>    indented()</code></pre>
+            <script>alert(1)</script>
+          </div>
+        </article></body></html>
+        """
+        result = kodru.parse_article(html, KODRU_URL)
+        content_html = result["content_html"]
+        self.assertIn("<p>Абзац</p>", content_html)
+        self.assertIn("<pre><code>    indented()</code></pre>", content_html)
+        self.assertNotIn("onclick", content_html.lower())
+        self.assertNotIn("style=", content_html.lower())
+        self.assertNotIn("alert(1)", content_html)
 
     def test_parse_comments_returns_none_without_site_comments(self) -> None:
         self.assertIsNone(kodru.parse_comments(self.html, KODRU_URL))

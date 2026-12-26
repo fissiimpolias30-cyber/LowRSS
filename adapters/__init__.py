@@ -2,8 +2,9 @@
 
 Единый контракт модуля-адаптера:
     parse_article(html: str, url: str) -> dict
-        {"content_text": str, "image_urls": list[str],
-         "comments_count": int | None, "reactions_json": str}
+        {"content_text": str, "content_html": str (опционально),
+         "image_urls": list[str], "comments_count": int | None,
+         "reactions_json": str}
     parse_comments(html: str, url: str) -> list[dict] | None
         None означает, что сайт не поддерживает локальные комментарии.
 """

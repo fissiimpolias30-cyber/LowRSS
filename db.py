@@ -33,12 +33,15 @@ CREATE TABLE IF NOT EXISTS articles (
     published_at     TEXT,
     fetched_at       TEXT NOT NULL,
     content_text     TEXT,
+    content_html     TEXT,
     image_urls_json  TEXT NOT NULL DEFAULT '[]',
     comments_count   INTEGER,
     reactions_json   TEXT NOT NULL DEFAULT '{}',
     comments_json    TEXT,
     article_fetched_at  TEXT,
-    comments_fetched_at TEXT
+    comments_fetched_at TEXT,
+    is_read          INTEGER NOT NULL DEFAULT 0,
+    read_at          TEXT
 );
 
 -- Основной ключ дедупликации: (source_id, guid).
@@ -86,6 +89,9 @@ _ARTICLE_MIGRATION_COLUMNS = (
     ("comments_json", "TEXT"),
     ("article_fetched_at", "TEXT"),
     ("comments_fetched_at", "TEXT"),
+    ("content_html", "TEXT"),
+    ("is_read", "INTEGER NOT NULL DEFAULT 0"),
+    ("read_at", "TEXT"),
 )
 
 _SOURCE_MIGRATION_COLUMNS = (
@@ -306,6 +312,8 @@ def get_articles(
             a.image_urls_json,
             a.comments_count,
             a.reactions_json,
+            a.is_read,
+            a.read_at,
             s.name AS source_name,
             s.site_url AS source_site_url
         FROM articles AS a
@@ -331,12 +339,15 @@ def get_article(conn: sqlite3.Connection, article_id: int) -> dict[str, object] 
             a.published_at,
             a.fetched_at,
             a.content_text,
+            a.content_html,
             a.image_urls_json,
             a.comments_count,
             a.reactions_json,
             a.comments_json,
             a.article_fetched_at,
             a.comments_fetched_at,
+            a.is_read,
+            a.read_at,
             s.name AS source_name,
             s.site_url AS source_site_url
         FROM articles AS a
@@ -357,6 +368,7 @@ def update_article_full(
     comments_count: int | None,
     reactions_json: str,
     article_fetched_at: str,
+    content_html: str = "",
 ) -> None:
     """Сохраняет полный текст статьи, картинки и метаданные после парсинга."""
     with conn:
@@ -364,6 +376,7 @@ def update_article_full(
             """
             UPDATE articles
             SET content_text = ?,
+                content_html = ?,
                 image_urls_json = ?,
                 comments_count = COALESCE(?, comments_count),
                 reactions_json = ?,
@@ -372,6 +385,7 @@ def update_article_full(
             """,
             (
                 content_text,
+                content_html,
                 image_urls_json,
                 comments_count,
                 reactions_json,
@@ -379,6 +393,36 @@ def update_article_full(
                 article_id,
             ),
         )
+
+
+def mark_article_read(
+    conn: sqlite3.Connection, article_id: int, read_at: str
+) -> bool:
+    """Отмечает статью прочитанной; уже прочитанную и read_at не меняет."""
+    with conn:
+        cursor = conn.execute(
+            """
+            UPDATE articles
+            SET is_read = 1, read_at = ?
+            WHERE id = ? AND is_read = 0
+            """,
+            (read_at, article_id),
+        )
+    return cursor.rowcount > 0
+
+
+def mark_all_articles_read(conn: sqlite3.Connection, read_at: str) -> int:
+    """Отмечает все непрочитанные статьи прочитанными, возвращает количество."""
+    with conn:
+        cursor = conn.execute(
+            """
+            UPDATE articles
+            SET is_read = 1, read_at = ?
+            WHERE is_read = 0
+            """,
+            (read_at,),
+        )
+    return int(cursor.rowcount)
 
 
 def save_article_comments(
