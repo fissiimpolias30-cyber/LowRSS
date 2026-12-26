@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import http.client
 import io
 import json
@@ -13,6 +14,7 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import config
 import db
@@ -182,6 +184,25 @@ class WebSmokeTest(unittest.TestCase):
             str, tuple[int, bytes, dict[str, str]] | Exception
         ] = {}
         self.article_calls: list[str] = []
+        self.image_routes: dict[
+            str, tuple[int, bytes, dict[str, str]] | Exception
+        ] = {}
+        self.image_calls: list[str] = []
+        self.image_cache_dir = Path(self.tmp.name) / "image_cache"
+
+        def fake_image_fetcher(
+            url: str, *, timeout: float, user_agent: str
+        ) -> HttpResponse:
+            self.image_calls.append(url)
+            route = self.image_routes.get(url)
+            if route is None:
+                return HttpResponse(url, 404, b"", {})
+            if isinstance(route, Exception):
+                raise route
+            status_code, body, headers = route
+            return HttpResponse(url, status_code, body, headers)
+
+        self.fake_image_fetcher = fake_image_fetcher
         self.log_buffer = io.StringIO()
         self.logger = ServerLogger(
             self.log_buffer, is_tty=True, lock=threading.Lock()
@@ -197,6 +218,9 @@ class WebSmokeTest(unittest.TestCase):
                 self.article_routes, self.article_calls
             ),
             article_sleep=lambda _delay: None,
+            image_cache_dir=self.image_cache_dir,
+            image_proxy_url="",
+            image_fetcher=fake_image_fetcher,
             logger=self.logger,
         )
         self.port = self.server.server_port
@@ -212,9 +236,16 @@ class WebSmokeTest(unittest.TestCase):
         self.server_thread.join(timeout=2)
 
     def request(
-        self, method: str, path: str, body: bytes | None = None
+        self,
+        method: str,
+        path: str,
+        body: bytes | None = None,
+        *,
+        port: int | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", port or self.port, timeout=5
+        )
         try:
             headers = {}
             if body is not None:
@@ -911,6 +942,244 @@ class WebSmokeTest(unittest.TestCase):
         self.assertNotIn("color:red", text)
 
 
+    def _insert_image_article(self, images: list[str], *, guid: str) -> int:
+        conn = db.connect(self.db_path)
+        try:
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": 1,
+                        "guid": guid,
+                        "url": f"https://example.test/news/{guid}",
+                        "title": f"Статья с картинками {guid}",
+                        "summary": "Анонс.",
+                        "published_at": "2026-12-26T09:00:00+00:00",
+                        "fetched_at": "2026-12-26T09:01:00+00:00",
+                        "content_text": None,
+                        "image_urls_json": json.dumps(images, ensure_ascii=False),
+                        "comments_count": 0,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            article_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = ?", (guid,)
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+        return article_id
+
+    def test_api_image_serves_cached_file_without_network(self) -> None:
+        image_url = "https://cdn.example.test/cached.png"
+        article_id = self._insert_image_article([image_url], guid="img-cache")
+        png_data = b"\x89PNG\r\n\x1a\ncached-image"
+        digest = hashlib.sha256(image_url.encode("utf-8")).hexdigest()
+        self.image_cache_dir.mkdir(parents=True, exist_ok=True)
+        (self.image_cache_dir / f"{digest}.png").write_bytes(png_data)
+
+        status, headers, body = self.request(
+            "GET", f"/api/image/{article_id}/1"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, png_data)
+        self.assertEqual(headers["content-type"], "image/png")
+        self.assertEqual(headers["x-image-cache"], "HIT")
+        self.assertEqual(self.image_calls, [])
+
+        # Повторный клик тоже идёт из кэша без сетевого запроса.
+        status, headers, body = self.request(
+            "GET", f"/api/image/{article_id}/1"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, png_data)
+        self.assertEqual(self.image_calls, [])
+
+    def test_api_image_downloads_saves_to_cache_and_reuses_it(self) -> None:
+        image_url = "https://cdn.example.test/pic.png?w=800"
+        article_id = self._insert_image_article([image_url], guid="img-download")
+        png_data = b"\x89PNG\r\n\x1a\ndownloaded-image"
+        self.image_routes[image_url] = (
+            200,
+            png_data,
+            {"Content-Type": "image/png"},
+        )
+
+        status, headers, body = self.request(
+            "GET", f"/api/image/{article_id}/1"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, png_data)
+        self.assertEqual(headers["content-type"], "image/png")
+        self.assertEqual(headers["x-image-cache"], "MISS")
+        self.assertEqual(self.image_calls, [image_url])
+        digest = hashlib.sha256(image_url.encode("utf-8")).hexdigest()
+        self.assertTrue((self.image_cache_dir / f"{digest}.png").is_file())
+
+        status, headers, body = self.request(
+            "GET", f"/api/image/{article_id}/1"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(body, png_data)
+        self.assertEqual(headers["x-image-cache"], "HIT")
+        self.assertEqual(self.image_calls, [image_url])
+
+    def test_api_image_proxy_and_fallback_to_direct(self) -> None:
+        proxy_template = "https://proxy.test/img?url={url}&w=800"
+        direct_url = "https://cdn.example.test/proxy.webp"
+        fallback_url = "https://cdn.example.test/fallback.jpg"
+        article_id = self._insert_image_article(
+            [direct_url, fallback_url], guid="img-proxy"
+        )
+        proxy_target = proxy_template.format(url=quote(direct_url, safe=""))
+        fallback_proxy_target = proxy_template.format(
+            url=quote(fallback_url, safe="")
+        )
+        self.image_routes[proxy_target] = (
+            200,
+            b"RIFF-webp-data",
+            {"Content-Type": "image/webp"},
+        )
+        self.image_routes[fallback_proxy_target] = (
+            500,
+            b"proxy error",
+            {"Content-Type": "text/plain"},
+        )
+        self.image_routes[fallback_url] = (
+            200,
+            b"\xff\xd8\xffjpeg-data",
+            {"Content-Type": "image/jpeg"},
+        )
+
+        proxy_server = create_server(
+            "127.0.0.1",
+            0,
+            self.db_path,
+            runner=self.fake_runner,
+            quiet=True,
+            netstat=self.netstat,
+            image_cache_dir=Path(self.tmp.name) / "proxy_cache",
+            image_proxy_url=proxy_template,
+            image_fetcher=self.fake_image_fetcher,
+            logger=self.logger,
+        )
+        proxy_port = proxy_server.server_port
+        proxy_thread = threading.Thread(
+            target=proxy_server.serve_forever, daemon=True
+        )
+        proxy_thread.start()
+        try:
+            status, headers, body = self.request(
+                "GET", f"/api/image/{article_id}/1", port=proxy_port
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(body, b"RIFF-webp-data")
+            self.assertEqual(headers["content-type"], "image/webp")
+            self.assertEqual(self.image_calls, [proxy_target])
+            digest = hashlib.sha256(direct_url.encode("utf-8")).hexdigest()
+            self.assertTrue(
+                (
+                    Path(self.tmp.name) / "proxy_cache" / f"{digest}.webp"
+                ).is_file()
+            )
+
+            self.image_calls.clear()
+            status, headers, body = self.request(
+                "GET", f"/api/image/{article_id}/2", port=proxy_port
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(body, b"\xff\xd8\xffjpeg-data")
+            self.assertEqual(headers["content-type"], "image/jpeg")
+            self.assertEqual(
+                self.image_calls, [fallback_proxy_target, fallback_url]
+            )
+        finally:
+            proxy_server.shutdown()
+            proxy_server.server_close()
+            proxy_thread.join(timeout=2)
+
+    def test_api_image_error_returns_502_and_logs_image_stage(self) -> None:
+        broken_url = "https://cdn.example.test/broken.png"
+        article_id = self._insert_image_article(
+            [broken_url], guid="img-broken"
+        )
+        self.image_routes[broken_url] = (
+            503,
+            b"unavailable",
+            {"Content-Type": "text/plain"},
+        )
+
+        status, headers, body = self.request(
+            "GET", f"/api/image/{article_id}/1"
+        )
+        self.assertEqual(status, 502)
+        self.assertTrue(headers["content-type"].startswith("application/json"))
+        payload = json.loads(body.decode("utf-8"))
+        self.assertIn("HTTP 503", payload["error"])
+        self.assertEqual(self.image_calls, [broken_url])
+
+        conn = db.connect(self.db_path)
+        try:
+            log_rows = db.get_fetch_log(conn)
+        finally:
+            conn.close()
+        self.assertEqual(len(log_rows), 1)
+        self.assertEqual(log_rows[0]["stage"], "image")
+        self.assertIn("HTTP 503", log_rows[0]["error"])
+
+    def test_api_image_rejects_foreign_url_and_invalid_index(self) -> None:
+        image_url = "https://cdn.example.test/only.png"
+        article_id = self._insert_image_article([image_url], guid="img-reject")
+
+        status, _headers, body = self.request(
+            "GET", f"/api/image/{article_id}/2"
+        )
+        self.assertEqual(status, 404)
+        self.assertIn("error", json.loads(body.decode("utf-8")))
+
+        status, _headers, _body = self.request(
+            "GET", "/api/image/999999/1"
+        )
+        self.assertEqual(status, 404)
+
+        # Произвольный URL через query-параметр не принимается.
+        status, _headers, body = self.request(
+            "GET",
+            f"/api/image/{article_id}/1?url=https://evil.test/x.png",
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(body.decode("utf-8")))
+        self.assertEqual(self.image_calls, [])
+
+        # Внутренние адреса из image_urls_json тоже блокируются (SSRF).
+        ssrf_article_id = self._insert_image_article(
+            ["http://127.0.0.1/secret.png"], guid="img-ssrf"
+        )
+        status, _headers, body = self.request(
+            "GET", f"/api/image/{ssrf_article_id}/1"
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("error", json.loads(body.decode("utf-8")))
+        self.assertEqual(self.image_calls, [])
+
+    def test_favicon_returns_204(self) -> None:
+        status, _headers, body = self.request("GET", "/favicon.ico")
+        self.assertEqual(status, 204)
+        self.assertEqual(body, b"")
+
+    def test_version_0_5_0_in_config_health_and_changelog(self) -> None:
+        self.assertEqual(config.APP_VERSION, "0.5.0")
+        status, payload = self.get_json("/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["version"], "0.5.0")
+        changelog = (Path(__file__).resolve().parent / "CHANGELOG.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("## [0.5.0]", changelog)
+
+
 class MigrationTest(unittest.TestCase):
     def test_init_db_adds_is_read_read_at_and_content_html(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -960,6 +1229,45 @@ class MigrationTest(unittest.TestCase):
                 self.assertEqual(row["is_read"], 0)
                 self.assertIsNone(row["read_at"])
                 self.assertIsNone(row["content_html"])
+            finally:
+                conn.close()
+
+    def test_init_db_migrates_fetch_log_for_image_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "old_fetch_log.db"
+            conn = db.connect(db_path)
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE fetch_log (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        created_at TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        stage TEXT NOT NULL CHECK (stage IN ('robots', 'rss')),
+                        error TEXT NOT NULL,
+                        used_fallback_cache INTEGER NOT NULL DEFAULT 0
+                            CHECK (used_fallback_cache IN (0, 1))
+                    );
+                    INSERT INTO fetch_log (
+                        created_at, source, stage, error, used_fallback_cache
+                    ) VALUES (
+                        '2026-12-25T00:00:00+00:00', 'Old', 'rss', 'HTTP 500', 0
+                    );
+                    """
+                )
+                conn.commit()
+                db.init_db(conn)
+                db.add_fetch_log(
+                    conn,
+                    created_at="2026-12-27T00:00:00+00:00",
+                    source="Img",
+                    stage="image",
+                    error="HTTP 404",
+                )
+                rows = db.get_fetch_log(conn)
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(rows[0]["stage"], "image")
+                self.assertEqual(rows[1]["source"], "Old")
             finally:
                 conn.close()
 

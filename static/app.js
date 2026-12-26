@@ -359,6 +359,89 @@
     schedulePoll(300);
   }
 
+  async function loadImagePlaceholder(placeholder) {
+    if (placeholder.dataset.loading === "1") {
+      return;
+    }
+    const articleId = placeholder.dataset.articleId;
+    const imageIndex = placeholder.dataset.imageIndex;
+    if (!articleId || !imageIndex) {
+      return;
+    }
+    const label = placeholder.querySelector("span");
+    const detail = placeholder.querySelector("small");
+    placeholder.dataset.loading = "1";
+    placeholder.disabled = true;
+    placeholder.classList.remove("is-error");
+    if (label) {
+      label.textContent = "Загрузка…";
+    }
+    try {
+      const response = await fetch(
+        "/api/image/" +
+          encodeURIComponent(articleId) +
+          "/" +
+          encodeURIComponent(imageIndex),
+        { cache: "no-store" }
+      );
+      if (!response.ok) {
+        let message = "HTTP " + response.status;
+        try {
+          const data = await response.json();
+          if (data && (data.message || data.error)) {
+            message = data.message || data.error;
+          }
+        } catch (error) {
+          // Ответ не JSON — оставляем HTTP-статус.
+        }
+        throw new Error(message);
+      }
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const image = document.createElement("img");
+      image.className = "article-image";
+      image.alt = "Изображение " + imageIndex + " к статье";
+      image.decoding = "async";
+      image.addEventListener(
+        "load",
+        function () {
+          URL.revokeObjectURL(objectUrl);
+        },
+        { once: true }
+      );
+      image.addEventListener(
+        "error",
+        function () {
+          URL.revokeObjectURL(objectUrl);
+        },
+        { once: true }
+      );
+      image.src = objectUrl;
+      if (placeholder.parentNode) {
+        placeholder.parentNode.replaceChild(image, placeholder);
+      }
+    } catch (error) {
+      delete placeholder.dataset.loading;
+      placeholder.disabled = false;
+      placeholder.classList.add("is-error");
+      if (label) {
+        label.textContent = "Не удалось загрузить изображение";
+      }
+      if (detail) {
+        detail.textContent = error.message || "попробуйте ещё раз";
+      }
+    }
+  }
+
+  function setupImagePlaceholders() {
+    const placeholders = document.querySelectorAll(".article-image-placeholder");
+    placeholders.forEach(function (placeholder) {
+      placeholder.addEventListener("click", function () {
+        loadImagePlaceholder(placeholder);
+      });
+    });
+  }
+
   function setupCommentsButton() {
     const button = document.getElementById("load-comments-btn");
     if (!button) {
@@ -460,6 +543,7 @@
       await pollNetstat();
       window.setInterval(pollNetstat, 2000);
     }
+    setupImagePlaceholders();
     setupCommentsButton();
     setupMarkAllReadButton();
     setupSourceSettings();

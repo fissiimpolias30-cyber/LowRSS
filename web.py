@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import argparse
 import copy
+import hashlib
 import html
+import ipaddress
 import json
 import re
 import subprocess
@@ -19,7 +21,9 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Mapping
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
+
+import requests
 
 import adapters
 from adapters.dom import sanitize_html
@@ -29,7 +33,11 @@ from config import (
     APP_VERSION,
     BASE_DIR,
     DEFAULT_DB,
+    IMAGE_CACHE_DIR,
+    IMAGE_PROXY_URL,
+    IMAGE_TIMEOUT,
     NET_IFACE,
+    USER_AGENT,
     WEB_FEED_LIMIT,
     WEB_FETCH_TIMEOUT,
     WEB_HOST,
@@ -39,9 +47,33 @@ from config import (
 STATIC_DIR = BASE_DIR / "static"
 ARTICLE_PATH_RE = re.compile(r"^/article/(\d+)/?$")
 ARTICLE_COMMENTS_RE = re.compile(r"^/api/article/(\d+)/comments$")
+IMAGE_PATH_RE = re.compile(r"^/api/image/(\d+)/(\d+)$")
 SOURCE_PATH_RE = re.compile(r"^/api/sources/(\d+)$")
 SOURCE_LIMIT_POST_RE = re.compile(r"^/api/sources/(\d+)/limit$")
 MAX_ARTICLE_BYTES = 5 * 1024 * 1024
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+CONTENT_TYPE_BY_EXT = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".bmp": "image/bmp",
+    ".ico": "image/x-icon",
+}
+EXT_BY_CONTENT_TYPE = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/pjpeg": ".jpg",
+    "image/png": ".png",
+    "image/gif": ".gif",
+    "image/webp": ".webp",
+    "image/avif": ".avif",
+    "image/bmp": ".bmp",
+    "image/x-icon": ".ico",
+    "image/vnd.microsoft.icon": ".ico",
+}
 NETSTAT_PROC_PATH = Path("/proc/net/dev")
 STATIC_FILES = {
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -435,6 +467,18 @@ class ArticleFetchError(RuntimeError):
     """Не удалось скачать или разобрать HTML статьи."""
 
 
+class ImageNotFound(LookupError):
+    """Статья или изображение с указанным индексом не найдены."""
+
+
+class ImageInvalid(ValueError):
+    """URL изображения из статьи недопустим."""
+
+
+class ImageError(RuntimeError):
+    """Не удалось скачать или сохранить изображение."""
+
+
 _CHARSET_RE = re.compile(r"charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.I)
 _META_CHARSET_RE = re.compile(
     rb"<meta[^>]+charset\s*=\s*[\"']?([A-Za-z0-9._-]+)", re.I
@@ -678,6 +722,267 @@ def _json_dict(value: Any) -> dict[str, Any]:
     except (TypeError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def _is_allowed_image_url(url: str) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    if host == "localhost" or host.endswith(".localhost"):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
+    )
+
+
+def _header_content_type(headers: Mapping[str, Any]) -> str:
+    for key, value in headers.items():
+        if str(key).lower() == "content-type":
+            return str(value).split(";", 1)[0].strip().lower()
+    return ""
+
+
+def _url_image_ext(url: str) -> str | None:
+    suffix = Path(urlparse(url).path).suffix.lower()
+    return suffix if suffix in CONTENT_TYPE_BY_EXT else None
+
+
+def fetch_image_response(
+    url: str, *, timeout: float, user_agent: str
+) -> fetch_module.HttpResponse:
+    """Один HTTP-запрос за изображением с таймаутом и User-Agent из config."""
+    try:
+        response = requests.get(
+            url,
+            timeout=timeout,
+            headers={
+                "User-Agent": user_agent,
+                "Accept": "image/avif,image/webp,image/*,*/*;q=0.8",
+            },
+        )
+    except requests.RequestException as exc:
+        raise ImageError(f"сетевая ошибка: {exc}") from exc
+    return fetch_module.HttpResponse(
+        response.url or url,
+        response.status_code,
+        response.content or b"",
+        response.headers,
+    )
+
+
+class ImageService:
+    """Отдаёт изображения статьи из дискового кэша или скачивает по клику."""
+
+    def __init__(
+        self,
+        db_path: Path,
+        *,
+        cache_dir: str | Path | None = None,
+        proxy_url: str | None = None,
+        timeout: float | None = None,
+        user_agent: str = USER_AGENT,
+        fetcher: Callable[..., Any] | None = None,
+        logger: ServerLogger | None = None,
+    ) -> None:
+        self.db_path = Path(db_path)
+        if cache_dir is None:
+            raw_cache_dir = Path(IMAGE_CACHE_DIR)
+            if not raw_cache_dir.is_absolute():
+                raw_cache_dir = BASE_DIR / raw_cache_dir
+            self.cache_dir = raw_cache_dir
+        else:
+            self.cache_dir = Path(cache_dir)
+        self.proxy_url = IMAGE_PROXY_URL if proxy_url is None else str(proxy_url)
+        self.timeout = IMAGE_TIMEOUT if timeout is None else float(timeout)
+        self.user_agent = user_agent
+        self.fetcher = fetcher or fetch_image_response
+        self.logger = logger
+
+    def _emit(self, text: str) -> None:
+        if self.logger is not None:
+            self.logger.event(text)
+
+    def _log_error(
+        self, row: Mapping[str, Any], article_id: int, index: int, message: str
+    ) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            db.add_fetch_log(
+                conn,
+                created_at=utc_now_iso(),
+                source=str(row.get("source_name") or f"article #{article_id}"),
+                stage="image",
+                error=f"#{article_id} изображение {index}: {message}",
+                used_fallback_cache=False,
+            )
+        except Exception:  # noqa: BLE001 - лог не должен ломать ответ
+            pass
+        finally:
+            conn.close()
+
+    def _resolve_image(
+        self, article_id: int, index: int
+    ) -> tuple[dict[str, Any], str]:
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        if row is None:
+            raise ImageNotFound(f"статья {article_id} не найдена")
+        images = [
+            item
+            for item in _json_list(row.get("image_urls_json"))
+            if isinstance(item, str)
+        ]
+        if index < 1 or index > len(images):
+            raise ImageNotFound(
+                f"изображение {index} не найдено у статьи {article_id}"
+            )
+        url = images[index - 1]
+        if not _is_allowed_image_url(url):
+            message = f"недопустимый URL изображения: {url}"
+            self._log_error(row, article_id, index, message)
+            raise ImageInvalid(message)
+        return row, url
+
+    def _find_cached(self, url: str) -> tuple[Path | None, str | None]:
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        if not self.cache_dir.is_dir():
+            return None, None
+        for path in sorted(self.cache_dir.glob(f"{digest}.*")):
+            if not path.is_file():
+                continue
+            content_type = CONTENT_TYPE_BY_EXT.get(path.suffix.lower())
+            if content_type is not None:
+                return path, content_type
+        return None, None
+
+    def _store(self, url: str, ext: str, data: bytes) -> Path:
+        digest = hashlib.sha256(url.encode("utf-8")).hexdigest()
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        target = self.cache_dir / f"{digest}{ext}"
+        temp = self.cache_dir / f".{digest}.{threading.get_ident()}.tmp"
+        try:
+            temp.write_bytes(data)
+            temp.replace(target)
+        finally:
+            try:
+                if temp.exists():
+                    temp.unlink()
+            except OSError:
+                pass
+        return target
+
+    def _proxy_target(self, url: str) -> str:
+        if "{" not in self.proxy_url:
+            raise ImageError("IMAGE_PROXY_URL должен содержать {url}")
+        try:
+            return self.proxy_url.format(url=quote(url, safe=""))
+        except (KeyError, IndexError, ValueError) as exc:
+            raise ImageError(f"некорректный IMAGE_PROXY_URL: {exc}") from exc
+
+    def _choose_type(self, url: str, headers: Mapping[str, Any]) -> tuple[str, str]:
+        media_type = _header_content_type(headers)
+        if media_type:
+            if media_type == "image/svg+xml":
+                raise ImageError("изображения SVG не поддерживаются")
+            if not media_type.startswith("image/"):
+                raise ImageError(f"ожидается изображение, получен {media_type}")
+            ext = EXT_BY_CONTENT_TYPE.get(media_type)
+            if ext is not None:
+                return ext, CONTENT_TYPE_BY_EXT[ext]
+            ext = _url_image_ext(url)
+            if ext is not None:
+                return ext, CONTENT_TYPE_BY_EXT[ext]
+            raise ImageError(f"неподдерживаемый тип изображения: {media_type}")
+        ext = _url_image_ext(url)
+        if ext is not None:
+            return ext, CONTENT_TYPE_BY_EXT[ext]
+        raise ImageError("не удалось определить тип изображения")
+
+    def _download_one(self, target: str, source_url: str) -> tuple[bytes, str, str]:
+        try:
+            response = self.fetcher(
+                target, timeout=self.timeout, user_agent=self.user_agent
+            )
+        except Exception as exc:  # noqa: BLE001 - сеть/мок могут бросить что угодно
+            raise ImageError(f"сетевая ошибка: {exc}") from exc
+        status = int(getattr(response, "status_code", 0) or 0)
+        if status != 200:
+            raise ImageError(f"HTTP {status}" if status else "пустой HTTP-ответ")
+        data = bytes(getattr(response, "content", b"") or b"")
+        if not data:
+            raise ImageError("пустой ответ")
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ImageError(
+                f"изображение больше {MAX_IMAGE_BYTES // (1024 * 1024)} МБ"
+            )
+        headers = getattr(response, "headers", None) or {}
+        ext, content_type = self._choose_type(source_url, headers)
+        return data, content_type, ext
+
+    def _download(self, url: str) -> tuple[bytes, str, str]:
+        candidates: list[tuple[str, str]] = []
+        proxy_error = ""
+        if self.proxy_url:
+            try:
+                candidates.append((self._proxy_target(url), "прокси"))
+            except ImageError as exc:
+                proxy_error = f"прокси: {exc}"
+        if not any(target == url for target, _label in candidates):
+            candidates.append((url, "напрямую"))
+
+        errors: list[str] = []
+        if proxy_error:
+            errors.append(proxy_error)
+        for target, label in candidates:
+            try:
+                data, content_type, ext = self._download_one(target, url)
+                return data, content_type, ext
+            except ImageError as exc:
+                errors.append(f"{label}: {exc}")
+        raise ImageError("; ".join(errors) or "не удалось скачать изображение")
+
+    def get_image(self, article_id: int, index: int) -> tuple[bytes, str, bool]:
+        row, url = self._resolve_image(article_id, index)
+        source = str(row.get("source_name") or "?")
+        cached_path, cached_type = self._find_cached(url)
+        if cached_path is not None and cached_type is not None:
+            try:
+                data = cached_path.read_bytes()
+                self._emit(f"[IMAGE] {source} #{article_id} [{index}]: из кэша")
+                return data, cached_type, True
+            except OSError:
+                pass
+        try:
+            data, content_type, ext = self._download(url)
+        except ImageError as exc:
+            self._emit(f"[IMAGE] {source} #{article_id} [{index}]: ошибка {exc}")
+            self._log_error(row, article_id, index, str(exc))
+            raise
+        try:
+            self._store(url, ext, data)
+        except OSError as exc:
+            self._emit(
+                f"[IMAGE] {source} #{article_id} [{index}]: "
+                f"не удалось сохранить в кэш: {exc}"
+            )
+        self._emit(
+            f"[IMAGE] {source} #{article_id} [{index}]: скачано "
+            f"{len(data) / 1024:.1f} КБ"
+        )
+        return data, content_type, False
 
 
 _IMAGE_JSON_EMPTY = (None, "", "[]")
@@ -1070,10 +1375,12 @@ def render_article_page(
     ]
     if images:
         placeholders = "\n".join(
-            f'      <div class="article-image-placeholder" '
-            f'data-image-url="{html.escape(image, quote=True)}">'
+            f'      <button type="button" class="article-image-placeholder" '
+            f'data-article-id="{article_id}" data-image-index="{index}" '
+            f'data-image-url="{html.escape(image, quote=True)}" '
+            f'aria-label="Загрузить изображение {index}">'
             f"<span>Место для изображения {index}</span>"
-            f"<small>{html.escape(image)}</small></div>"
+            f"<small>{html.escape(image)}</small></button>"
             for index, image in enumerate(images, start=1)
         )
         images_html = (
@@ -1163,6 +1470,7 @@ class NewsHTTPServer(ThreadingHTTPServer):
         quiet: bool = False,
         netstat: NetStatMonitor | None = None,
         articles: ArticleService | None = None,
+        images: ImageService | None = None,
         logger: ServerLogger | None = None,
     ) -> None:
         self.db_path = Path(db_path)
@@ -1173,6 +1481,9 @@ class NewsHTTPServer(ThreadingHTTPServer):
         )
         self.netstat = netstat or NetStatMonitor()
         self.articles = articles or ArticleService(
+            self.db_path, logger=self.logger
+        )
+        self.images = images or ImageService(
             self.db_path, logger=self.logger
         )
         super().__init__(server_address, handler_class)
@@ -1365,6 +1676,67 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"status": "ok", "version": APP_VERSION})
             return
 
+        if path == "/favicon.ico":
+            self._send_bytes(204, b"", "image/x-icon")
+            return
+
+        image_match = IMAGE_PATH_RE.match(path)
+        if image_match:
+            article_id = int(image_match.group(1))
+            index = int(image_match.group(2))
+            if "url" in parse_qs(parsed.query, keep_blank_values=True):
+                self._send_json(
+                    400,
+                    {
+                        "error": "произвольные URL не принимаются: "
+                        "используйте индекс изображения из статьи",
+                        "article_id": article_id,
+                        "index": index,
+                    },
+                )
+                return
+            try:
+                data, content_type, cached = self.server.images.get_image(
+                    article_id, index
+                )
+            except ImageNotFound as exc:
+                self._send_json(
+                    404,
+                    {
+                        "error": str(exc),
+                        "article_id": article_id,
+                        "index": index,
+                    },
+                )
+                return
+            except ImageInvalid as exc:
+                self._send_json(
+                    400,
+                    {
+                        "error": str(exc),
+                        "article_id": article_id,
+                        "index": index,
+                    },
+                )
+                return
+            except ImageError as exc:
+                self._send_json(
+                    502,
+                    {
+                        "error": str(exc),
+                        "article_id": article_id,
+                        "index": index,
+                    },
+                )
+                return
+            self._send_bytes(
+                200,
+                data,
+                content_type,
+                extra_headers={"X-Image-Cache": "HIT" if cached else "MISS"},
+            )
+            return
+
         if path == "/api/netstat":
             try:
                 data = self.server.netstat.sample()
@@ -1513,6 +1885,10 @@ def create_server(
     netstat: NetStatMonitor | None = None,
     article_client_factory: Callable[[], Any] | None = None,
     article_sleep: Callable[[float], None] = time.sleep,
+    image_cache_dir: str | Path | None = None,
+    image_proxy_url: str | None = None,
+    image_timeout: float | None = None,
+    image_fetcher: Callable[..., Any] | None = None,
     logger: ServerLogger | None = None,
 ) -> NewsHTTPServer:
     path = Path(db_path)
@@ -1528,6 +1904,14 @@ def create_server(
         sleep=article_sleep,
         logger=server_logger,
     )
+    images = ImageService(
+        path,
+        cache_dir=image_cache_dir,
+        proxy_url=image_proxy_url,
+        timeout=image_timeout,
+        fetcher=image_fetcher,
+        logger=server_logger,
+    )
     return NewsHTTPServer(
         (host, port),
         NewsRequestHandler,
@@ -1536,6 +1920,7 @@ def create_server(
         quiet=quiet,
         netstat=netstat,
         articles=articles,
+        images=images,
         logger=server_logger,
     )
 

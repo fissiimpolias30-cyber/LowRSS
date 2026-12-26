@@ -7,9 +7,10 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 0..50; 0 — источник не опрашивается) и складывает их в SQLite `news.db`. `web.py`
 отдаёт локальный веб-интерфейс для чтения базы. При загрузке RSS скачиваются только
 `robots.txt` и сами ленты; HTML статьи загружается по требованию при открытии
-`/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения не скачиваются.
+`/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения скачиваются
+только по клику на плейсхолдер и кэшируются на диске в `image_cache/`.
 
-Текущая версия — **LowRSS v0.4.1** (`APP_VERSION` в `config.py`); она отображается в
+Текущая версия — **LowRSS v0.5.0** (`APP_VERSION` в `config.py`); она отображается в
 подвале страниц `/`, `/settings`, `/article/<id>` и возвращается в `/health` и
 `/api/status`.
 
@@ -24,7 +25,8 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 ## Файлы
 
 ```text
-config.py             APP_VERSION, настройки, User-Agent, источники, TTL кэша robots.txt, параметры web
+config.py             APP_VERSION, настройки, User-Agent, источники, TTL кэша robots.txt,
+                      параметры web, IMAGE_PROXY_URL / IMAGE_CACHE_DIR / IMAGE_TIMEOUT
 db.py                 схема SQLite, статьи, кэш robots.txt, журнал проблем, миграции
 fetch.py              загрузка RSS, conditional GET, кэш/ретраи robots.txt, статистика, --json
 list.py               вывод последних сохранённых статей в терминал
@@ -32,7 +34,9 @@ web.py                локальный HTTP-сервер, страницы и 
 adapters/             адаптеры статей и комментариев: opennet.py, kodru.py, overclockers.py,
                       shazoo.py, generic.py, dom.py, _template.py
 static/style.css      локальные стили, светлая/тёмная тема, без CDN и внешних шрифтов
-static/app.js         локальный JS: обновление, статус, сеть, лента, комментарии, тема
+static/app.js         локальный JS: обновление, статус, сеть, лента, картинки по клику,
+                      комментарии, тема
+image_cache/          дисковый кэш скачанных изображений (создаётся по клику, исключена из git)
 tools/validate_adapter.py  валидатор адаптеров (PASS=0 / WARN=1 / FAIL=2)
 tests/fixtures/       сохранённые HTML-страницы источников для тестов парсеров
 test_fetch.py         тесты загрузки, дедупликации, conditional GET, кэша robots.txt, fallback
@@ -121,7 +125,10 @@ python3 web.py --host 0.0.0.0 --port 8765
   `code`/`pre`) с санитизацией опасных тегов/атрибутов через `adapters/dom.py`.
 - Комментарии и реакции: загрузка по кнопке и кэширование (`comments_json`,
   `comments_fetched_at`), оценки OpenNET (`plus`/`minus`/`score`).
-- Локальная статика без CDN, внешних шрифтов и скриптов; изображения — только placeholder.
+- Изображения статьи: ленивая загрузка по клику через `/api/image/<id>/<index>`,
+  дисковый кэш `image_cache/` (sha256 URL + расширение), опциональный `IMAGE_PROXY_URL`,
+  понятные ошибки `502`/`400`/`404` и запись в `fetch_log` (`stage='image'`).
+- Локальная статика без CDN, внешних шрифтов и скриптов; `GET /favicon.ico` → `204`.
 
 ## Веб-интерфейс
 
@@ -135,7 +142,7 @@ python3 web.py --host 0.0.0.0 --port 8765
 - бейдж «Новое» и метка непрочитанной карточки; кнопка «Отметить все прочитанными»;
 - строка сети в шапке (`/api/netstat` опрос раз в 2 секунды, при ошибке `Сеть: N/A`);
 - кнопка переключения темы, «Обновить», ссылка «Настройки источников» на `/settings`;
-- подвал с `LowRSS v0.4.1`.
+- подвал с `LowRSS v0.5.0`.
 
 Страница `/settings` показывает блок «Настройки источников»: для каждого источника поле
 лимита `0..50`, кнопку «Сохранить» и подсказку ставить `1` для проверки одного URL.
@@ -149,7 +156,19 @@ User-Agent, проверка `robots.txt`), парсит адаптером по
 placeholder-картинки, «Оригинал ↗» и блок комментариев: `N/A` при `comments_count IS NULL`,
 кнопка «Загрузить комментарии» или уже сохранённый список. `POST /api/article/<id>/comments`
 скачивает HTML, вызывает `parse_comments()` и кэширует `comments_json` / `comments_fetched_at`.
-Картинки не скачиваются — только URL и placeholder с `data-image-url`.
+Картинки показываются как кликабельные кнопки-плейсхолдеры (`data-image-index`).
+Клик запрашивает `GET /api/image/<id>/<index>`, показывает «Загрузка…», затем подменяет
+плейсхолдер на `<img>`; при ошибке выводит сообщение, не ломая страницу.
+Массовой предзагрузки нет.
+
+Сервер берёт URL только из `image_urls_json` конкретной статьи по индексу (произвольные
+URL и query `?url=` отклоняются, внутренние/loopback-адреса блокируются). Кэш —
+`image_cache/<sha256(url)><ext>`: готовый файл отдаётся с диска без сети. При промахе —
+один запрос с `IMAGE_TIMEOUT` и `USER_AGENT`; если задан `IMAGE_PROXY_URL` (например,
+`https://wsrv.nl/?url={url}&w=800&output=webp&q=75`), URL подставляется через
+`urlencode`/`quote`, а при ошибке прокси делается одна попытка напрямую. По умолчанию
+`IMAGE_PROXY_URL = ""` (прокси выключен). Ошибки скачивания возвращают `502` JSON и
+пишутся в `fetch_log` (`stage='image'`).
 
 Кнопка «Обновить» отправляет `POST /api/refresh`: сервер запускает
 `python3 fetch.py --db <db> --json` отдельным процессом в фоновом потоке и сразу отвечает
@@ -161,7 +180,8 @@ placeholder-картинки, «Оригинал ↗» и блок коммен�
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
-| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.4.1"}` |
+| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.5.0"}` |
+| GET | `/favicon.ico` | `204 No Content` (без 404 в логе) |
 | GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
 | GET | `/api/articles?limit=N` | JSON со статьями, по умолчанию 100, `limit` от 1 до 500 |
@@ -173,6 +193,7 @@ placeholder-картинки, «Оригинал ↗» и блок коммен�
 | PATCH | `/api/sources/<id>` | Сохранить `{"fetch_limit": 0..50}`; `400` при ошибке, `404` для неизвестного id |
 | POST | `/api/sources/<id>/limit` | То же, что `PATCH /api/sources/<id>` (алиас) |
 | POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `200` JSON с `comments` |
+| GET | `/api/image/<id>/<index>` | Изображение статьи из кэша или загрузка по клику; `404`/`400`/`502` JSON при ошибках |
 | POST | `/api/articles/read-all` | Отметить все статьи прочитанными |
 | GET | `/static/style.css`, `/static/app.js` | Локальная статика |
 
@@ -228,7 +249,7 @@ CREATE TABLE fetch_log (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at          TEXT NOT NULL,
     source              TEXT NOT NULL,
-    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss')),
+    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image')),
     error               TEXT NOT NULL,
     used_fallback_cache INTEGER NOT NULL DEFAULT 0
                             CHECK (used_fallback_cache IN (0, 1))
@@ -273,7 +294,7 @@ parse_comments(html, url) -> list[dict] | None  # None — комментари�
 - если `stdout` не TTY, строка сети не выводится;
 - отдельные `GET /api/netstat 200` в лог не попадают; обычные запросы пишутся компактно
   (`[WEB] GET / 200`);
-- события имеют префиксы `[RSS]`, `[ARTICLE]`, `[COMMENTS]`, `[REFRESH]`, `[SERVER]`.
+- события имеют префиксы `[RSS]`, `[ARTICLE]`, `[COMMENTS]`, `[IMAGE]`, `[REFRESH]`, `[SERVER]`.
 
 ## Сетевые ограничения и robots.txt
 
@@ -314,14 +335,17 @@ python3 -m unittest -v test_fetch test_web test_adapters test_validator
 node --check static/app.js
 ```
 
-Сейчас это **61 тест**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
+Сейчас это **69 тестов**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
 (`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag`/`last_modified`),
 дедупликацию, robots.txt (запрет, 404), свежий кэш, ретраи и fallback на старый кэш,
 запись в `fetch_log`. `test_web.py` поднимает настоящий `ThreadingHTTPServer` на
 `127.0.0.1:0` с временной БД, фейковым runner и HTTP-клиентом: `/`, `/settings`,
 `/health` (с `version`), `/api/status` (с `version`), `/article/<id>`, комментарии,
 `/api/articles`, `/api/refresh` (202/409), `/api/log`, `/api/netstat`, read/unread,
-`/api/articles/read-all`, санитизацию HTML, TTY-логгер и тему. `test_adapters.py` проверяет
+`/api/articles/read-all`, санитизацию HTML, TTY-логгер, тему, `/api/image/<id>/<index>`
+(кэш без сети, загрузка, прокси/fallback, `502` + `fetch_log` `stage='image'`, запрет
+чужих/внутренних URL), `/favicon.ico` (204), версию `0.5.0` и миграцию `fetch_log`.
+`test_adapters.py` проверяет
 парсеры на фикстурах. `test_validator.py` проверяет валидатор адаптеров. Реальная сеть
 в тестах не используется.
 
@@ -337,7 +361,8 @@ node --check static/app.js
 - В RSS нет комментариев и реакций: до открытия статьи `comments_count` может быть `NULL`,
   `reactions_json` — `{}`. После загрузки OpenNET уточняет число комментариев и оценки.
 - У Kod.ru, Overclockers.ru и Shazoo.ru комментарии на сайте не парсятся (`N/A`).
-- Изображения не скачиваются: в интерфейсе только placeholder с URL.
+- Изображения скачиваются только по клику на плейсхолдер; SVG не поддерживается,
+  а при повторном клике файл берётся из `image_cache/` без сети.
 - Существующие записи не обновляются при изменении заголовка/описания в RSS.
 - При ошибке RSS повторных попыток нет: источник пропускается, причина пишется в `fetch_log`.
 - `last_result` живёт в памяти процесса `web.py` и обнуляется при перезапуске.

@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-APP_VERSION = "0.4.1"
+APP_VERSION = "0.5.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = BASE_DIR / "news.db"
@@ -60,3 +60,9 @@ WEB_FEED_LIMIT = 100
 WEB_FETCH_TIMEOUT = 300.0
 # Интерфейс для счётчика сети в /api/netstat: "auto" — все, кроме lo.
 NET_IFACE = "auto"
+
+# Изображения статей: ленивая загрузка по клику и локальный дисковый кэш.
+# Шаблон с {url}; по умолчанию выключен — картинки качаются напрямую с сайта.
+IMAGE_PROXY_URL = ""
+IMAGE_CACHE_DIR = "image_cache"
+IMAGE_TIMEOUT = 20
