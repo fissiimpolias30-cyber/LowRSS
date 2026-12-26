@@ -96,7 +96,7 @@ python3 web.py --host 0.0.0.0 --port 8765
 | Kod.ru | `https://kod.ru/rss/` | Работает. 15 записей. Свой адаптер статьи; комментариев на сайте нет (Telegram). |
 | Overclockers.ru | `https://overclockers.ru/rss/news.rss` | Работает. 20 записей; отдаёт `ETag`/`Last-Modified`, поддерживает 304. Свой адаптер статьи. |
 | Shazoo.ru | `https://shazoo.ru/feed/rss` | Работает. Atom, 20+ записей; без `ETag`/`Last-Modified`. Свой адаптер статьи. |
-| Igromania.ru | `https://www.igromania.ru/rss/news.xml` | RSS работает (30 записей), но HTML статей отдаёт HTTP 403 на этой машине; используется `generic.py`, полный текст статей недоступен. |
+| Igromania.ru | `https://www.igromania.ru/rss/news.xml` | RSS работает (30 записей), но HTML статей отдаёт HTTP 403 на моей машине; используется `generic.py`, полный текст статей недоступен. |
 
 Все пять источников разрешены для `User-Agent` агрегатора в `robots.txt`.
 
@@ -332,7 +332,7 @@ node --check static/app.js
 
 ## Известные ограничения
 
-- У Igromania.ru HTML статей отдаёт HTTP 403 на этой машине — RSS сохраняется, полный
+- У Igromania.ru HTML статей отдаёт HTTP 403 на моей машине — RSS сохраняется, полный
   текст статей не загружается.
 - В RSS нет комментариев и реакций: до открытия статьи `comments_count` может быть `NULL`,
   `reactions_json` — `{}`. После загрузки OpenNET уточняет число комментариев и оценки.

@@ -6,6 +6,9 @@
 версии следуют [Semantic Versioning](https://semver.org/lang/ru/).
 
 ## [Unreleased]
+### Fixed
+- Исправлены пути эндпоинтов в записи `0.3.0` (`/api/sources/<id>`, `/api/sources/<id>/limit`).
+- Уточнена формулировка в `README.md` («на моей машине»).
 
 ## [0.4.1] - 2026-12-27
 
