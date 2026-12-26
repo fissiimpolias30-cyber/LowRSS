@@ -6,9 +6,45 @@
   const lastResultLine = document.getElementById("last-result");
   const feed = document.getElementById("feed");
   const netstatLine = document.getElementById("netstat");
+  const themeToggle = document.getElementById("theme-toggle");
+  const THEME_STORAGE_KEY = "lowrss-theme";
 
   let wasRunning = false;
   let pollTimer = null;
+
+  function currentTheme() {
+    return document.documentElement.getAttribute("data-theme") === "dark"
+      ? "dark"
+      : "light";
+  }
+
+  function updateThemeButton() {
+    if (!themeToggle) {
+      return;
+    }
+    const dark = currentTheme() === "dark";
+    themeToggle.textContent = dark ? "☀️" : "🌙";
+    const label = dark ? "Включить светлую тему" : "Включить тёмную тему";
+    themeToggle.setAttribute("aria-label", label);
+    themeToggle.setAttribute("title", label);
+  }
+
+  function setupThemeToggle() {
+    if (!themeToggle) {
+      return;
+    }
+    updateThemeButton();
+    themeToggle.addEventListener("click", function () {
+      const next = currentTheme() === "dark" ? "light" : "dark";
+      document.documentElement.setAttribute("data-theme", next);
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, next);
+      } catch (error) {
+        // localStorage может быть недоступен — тема всё равно переключится.
+      }
+      updateThemeButton();
+    });
+  }
 
   function formatKiB(value) {
     if (typeof value !== "number" || !isFinite(value) || value < 0) {
@@ -346,6 +382,7 @@
   }
 
   async function init() {
+    setupThemeToggle();
     if (netstatLine) {
       await pollNetstat();
       window.setInterval(pollNetstat, 2000);

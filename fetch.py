@@ -619,6 +619,7 @@ class RunStats:
     feeds_failed: int = 0
     failures: list[SourceFailure] = field(default_factory=list)
     fallbacks: list[RobotsFallback] = field(default_factory=list)
+    sources: list[dict[str, Any]] = field(default_factory=list)
     avg_speed_bytes_s: float = 0.0
     avg_speed_kib_s: float = 0.0
 
@@ -637,6 +638,7 @@ class RunStats:
             "feeds_failed": self.feeds_failed,
             "failures": [asdict(failure) for failure in self.failures],
             "fallbacks": [asdict(fallback) for fallback in self.fallbacks],
+            "sources": list(self.sources),
         }
 
 
@@ -683,6 +685,15 @@ def _fetch_source(
     def fail(stage: str, message: str, used_fallback: bool = False) -> None:
         stats.feeds_failed += 1
         stats.failures.append(SourceFailure(source=name, stage=stage, error=message))
+        stats.sources.append(
+            {
+                "source": name,
+                "ok": False,
+                "stage": stage,
+                "error": message,
+                "used_fallback_cache": used_fallback,
+            }
+        )
         _log_issue(
             conn,
             source=name,
@@ -691,13 +702,13 @@ def _fetch_source(
             used_fallback_cache=used_fallback,
         )
         if verbose:
-            print(f"[!] {name} [{stage}]: {message}")
+            print(f"[RSS] {name}: ошибка {message}")
 
     decision = robots.check(name, feed_url)
     if decision.warning:
         stats.fallbacks.append(RobotsFallback(source=name, error=decision.warning))
         if verbose:
-            print(f"[~] {name}: {decision.warning}")
+            print(f"[RSS] {name}: ошибка {decision.warning}")
     if not decision.allowed:
         fail(
             "robots",
@@ -740,7 +751,7 @@ def _fetch_source(
                 used_fallback_cache=decision.used_fallback_cache,
             )
             if verbose:
-                print(f"[!] {name}: пропущена некорректная запись RSS ({exc})")
+                print(f"[RSS] {name}: ошибка пропущена некорректная запись RSS ({exc})")
 
         if item is None:
             skipped += 1
@@ -761,9 +772,18 @@ def _fetch_source(
     stats.new += new
     stats.skipped += skipped
     stats.feeds_ok += 1
+    stats.sources.append(
+        {
+            "source": name,
+            "ok": True,
+            "received": received,
+            "new": new,
+            "skipped": skipped,
+        }
+    )
     if verbose:
         print(
-            f"{name}: получено {received}, новых {new}, пропущено {skipped}, "
+            f"[RSS] {name}: получено {received}, новых {new}, пропущено {skipped}, "
             f"RSS {_format_int(len(response.content))} Б"
         )
 

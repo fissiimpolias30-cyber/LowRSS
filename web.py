@@ -43,6 +43,89 @@ STATIC_FILES = {
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
 }
+THEME_STORAGE_KEY = "lowrss-theme"
+THEME_INIT_SCRIPT = f"""  <script>
+    (function () {{
+      var theme = "light";
+      try {{
+        var saved = window.localStorage.getItem("{THEME_STORAGE_KEY}");
+        if (saved === "dark" || saved === "light") {{
+          theme = saved;
+        }} else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {{
+          theme = "dark";
+        }}
+      }} catch (error) {{
+        theme = "light";
+      }}
+      document.documentElement.setAttribute("data-theme", theme);
+    }})();
+  </script>"""
+THEME_BUTTON_HTML = (
+    '        <button id="theme-toggle" class="theme-toggle" type="button" '
+    'aria-label="Переключить тему" title="Переключить тему">🌙</button>'
+)
+
+
+class ServerLogger:
+    """TTY-aware логгер: одна обновляемая строка статуса и события с новой строки."""
+
+    def __init__(
+        self,
+        stream: Any = None,
+        *,
+        is_tty: bool | None = None,
+        lock: threading.Lock | None = None,
+    ) -> None:
+        self.stream = stream if stream is not None else sys.stdout
+        if is_tty is None:
+            try:
+                is_tty = bool(self.stream.isatty())
+            except (AttributeError, OSError, ValueError):
+                is_tty = False
+        self.is_tty = bool(is_tty)
+        self._lock = lock or threading.Lock()
+        self._status_text: str | None = None
+
+    def status(self, text: str) -> None:
+        """Обновляет статус-строку на месте только при выводе в терминал."""
+        if not self.is_tty:
+            return
+        with self._lock:
+            self._status_text = text
+            self.stream.write("\r\x1b[K" + text)
+            self.stream.flush()
+
+    def event(self, text: str) -> None:
+        """Печатает событие с новой строки и возвращает статус-строку."""
+        with self._lock:
+            restore = self.is_tty and self._status_text is not None
+            if restore:
+                self.stream.write("\r\x1b[K")
+            self.stream.write(text + "\n")
+            if restore:
+                self.stream.write("\r\x1b[K" + str(self._status_text))
+            self.stream.flush()
+
+    def clear_status(self) -> None:
+        if not self.is_tty:
+            return
+        with self._lock:
+            if self._status_text is not None:
+                self.stream.write("\r\x1b[K")
+                self._status_text = None
+                self.stream.flush()
+
+
+def format_netstat_status(
+    data: Mapping[str, Any], now: datetime | None = None
+) -> str:
+    rx = float(data.get("rx_kib_s") or 0.0)
+    tx = float(data.get("tx_kib_s") or 0.0)
+    moment = now or datetime.now()
+    return (
+        f"Сеть: ↓ {rx:.1f} КБ/с ↑ {tx:.1f} КБ/с | "
+        f"{moment.strftime('%H:%M:%S')}"
+    )
 
 
 def utc_now_iso() -> str:
@@ -118,13 +201,65 @@ class RefreshManager:
         self,
         db_path: Path,
         runner: Callable[[Path], dict[str, Any]] | None = None,
+        *,
+        logger: ServerLogger | None = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.runner = runner or run_fetch_subprocess
+        self.logger = logger
         self._lock = threading.Lock()
         self._running = False
         self._started_at: str | None = None
         self._last_result: dict[str, Any] | None = None
+
+    def _emit(self, text: str) -> None:
+        if self.logger is not None:
+            self.logger.event(text)
+
+    def _log_result(self, record: Mapping[str, Any]) -> None:
+        sources = record.get("sources")
+        if isinstance(sources, list):
+            for item in sources:
+                if not isinstance(item, Mapping):
+                    continue
+                source = item.get("source", "?")
+                if item.get("ok"):
+                    self._emit(
+                        f"[RSS] {source}: получено {int(item.get('received', 0))}, "
+                        f"новых {int(item.get('new', 0))}, "
+                        f"пропущено {int(item.get('skipped', 0))}"
+                    )
+                else:
+                    self._emit(
+                        f"[RSS] {source}: ошибка {item.get('error', '?')}"
+                    )
+        fallbacks = record.get("fallbacks")
+        if isinstance(fallbacks, list):
+            for item in fallbacks:
+                if isinstance(item, Mapping):
+                    self._emit(
+                        f"[RSS] {item.get('source', '?')}: ошибка "
+                        f"{item.get('error', '?')}"
+                    )
+        if record.get("ok"):
+            duration = record.get("duration", 0)
+            self._emit(
+                "[REFRESH] POST /api/refresh: финиш — "
+                f"новых {int(record.get('new', 0))}, "
+                f"пропущено {int(record.get('skipped', 0))}, "
+                f"{float(duration or 0):.2f} с"
+            )
+        else:
+            error = record.get("error")
+            if error:
+                self._emit(
+                    f"[REFRESH] POST /api/refresh: финиш — ошибка {error}"
+                )
+            else:
+                self._emit(
+                    "[REFRESH] POST /api/refresh: финиш — "
+                    f"источников с ошибками: {int(record.get('feeds_failed', 0) or 0)}"
+                )
 
     def _snapshot(self) -> dict[str, Any]:
         return {
@@ -151,6 +286,7 @@ class RefreshManager:
                 daemon=True,
             )
         thread.start()
+        self._emit("[REFRESH] POST /api/refresh: старт")
         return True
 
     def _run(self, started_at: str) -> None:
@@ -181,6 +317,7 @@ class RefreshManager:
             self._last_result = record
             self._running = False
             self._started_at = None
+        self._log_result(record)
 
 
 class NetStatError(RuntimeError):
@@ -328,10 +465,16 @@ class ArticleService:
         *,
         client_factory: Callable[[], Any] | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        logger: ServerLogger | None = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.client_factory = client_factory
         self._sleep = sleep
+        self.logger = logger
+
+    def _emit(self, text: str) -> None:
+        if self.logger is not None:
+            self.logger.event(text)
 
     def get_row(self, article_id: int) -> dict[str, Any]:
         conn = db.connect(self.db_path)
@@ -343,7 +486,7 @@ class ArticleService:
             raise ArticleNotFound(f"статья {article_id} не найдена")
         return row
 
-    def _fetch_html(self, row: Mapping[str, Any]) -> str:
+    def _fetch_html(self, row: Mapping[str, Any]) -> tuple[str, int]:
         if self.client_factory is not None:
             client = self.client_factory()
         else:
@@ -374,7 +517,7 @@ class ArticleService:
                 raise ArticleFetchError(
                     f"HTML статьи больше {MAX_ARTICLE_BYTES} байт"
                 )
-            return decode_html(response.content, response.headers)
+            return decode_html(response.content, response.headers), len(response.content)
         finally:
             client.close()
 
@@ -383,17 +526,29 @@ class ArticleService:
     ) -> tuple[dict[str, Any], str | None]:
         """Возвращает статью; при первом открытии скачивает и сохраняет HTML."""
         row = self.get_row(article_id)
+        source = str(row.get("source_name") or "?")
         if row.get("article_fetched_at"):
+            self._emit(f"[ARTICLE] {source} #{article_id}: из кэша")
             return row, None
+        started = time.monotonic()
         try:
-            html_text = self._fetch_html(row)
+            html_text, downloaded_bytes = self._fetch_html(row)
         except ArticleFetchError as exc:
+            self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
             return row, str(exc)
+        elapsed = time.monotonic() - started
+        self._emit(
+            f"[ARTICLE] {source} #{article_id}: скачано "
+            f"{downloaded_bytes / 1024:.1f} КБ за {elapsed:.2f} с"
+        )
 
         adapter = adapters.get_adapter(str(row["url"]))
         try:
             parsed = adapter.parse_article(html_text, str(row["url"]))
         except Exception as exc:  # noqa: BLE001 - ошибка парсера не должна ронять сервер
+            self._emit(
+                f"[ARTICLE] {source} #{article_id}: ошибка разбора статьи: {exc}"
+            )
             return row, f"ошибка разбора статьи: {exc}"
 
         content_text = str(parsed.get("content_text") or "")
@@ -431,8 +586,13 @@ class ArticleService:
 
     def load_comments(self, article_id: int) -> dict[str, Any]:
         row = self.get_row(article_id)
+        source = str(row.get("source_name") or "?")
         if row.get("comments_fetched_at"):
             comments = _json_list(row.get("comments_json"))
+            self._emit(
+                f"[COMMENTS] {source} #{article_id}: из кэша "
+                f"({len(comments)} комментариев)"
+            )
             return {
                 "ok": True,
                 "article_id": article_id,
@@ -441,9 +601,19 @@ class ArticleService:
                 "cached": True,
             }
 
-        html_text = self._fetch_html(row)
+        try:
+            html_text, _downloaded_bytes = self._fetch_html(row)
+        except ArticleFetchError as exc:
+            self._emit(f"[COMMENTS] {source} #{article_id}: ошибка {exc}")
+            raise
         adapter = adapters.get_adapter(str(row["url"]))
-        parsed = adapter.parse_comments(html_text, str(row["url"]))
+        try:
+            parsed = adapter.parse_comments(html_text, str(row["url"]))
+        except Exception as exc:  # noqa: BLE001
+            self._emit(
+                f"[COMMENTS] {source} #{article_id}: ошибка разбора: {exc}"
+            )
+            raise
         supported = parsed is not None
         comments = [
             item for item in (parsed or []) if isinstance(item, dict)
@@ -462,6 +632,10 @@ class ArticleService:
             )
         finally:
             conn.close()
+        self._emit(
+            f"[COMMENTS] {source} #{article_id}: загружено "
+            f"{len(comments)} комментариев"
+        )
         return {
             "ok": True,
             "article_id": article_id,
@@ -627,6 +801,7 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Новости — локальный агрегатор</title>
   <link rel="icon" href="data:,">
+{THEME_INIT_SCRIPT}
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -639,6 +814,7 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
       </div>
       <div class="topbar-actions">
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+{THEME_BUTTON_HTML}
         <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
       </div>
     </div>
@@ -806,6 +982,7 @@ def render_article_page(
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — Новости</title>
   <link rel="icon" href="data:,">
+{THEME_INIT_SCRIPT}
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -818,6 +995,7 @@ def render_article_page(
       </div>
       <div class="topbar-actions">
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+{THEME_BUTTON_HTML}
         <a class="back-link" href="/">← К ленте</a>
       </div>
     </div>
@@ -866,12 +1044,18 @@ class NewsHTTPServer(ThreadingHTTPServer):
         quiet: bool = False,
         netstat: NetStatMonitor | None = None,
         articles: ArticleService | None = None,
+        logger: ServerLogger | None = None,
     ) -> None:
         self.db_path = Path(db_path)
         self.quiet = quiet
-        self.refresh = manager or RefreshManager(self.db_path, runner=runner)
+        self.logger = logger or ServerLogger()
+        self.refresh = manager or RefreshManager(
+            self.db_path, runner=runner, logger=self.logger
+        )
         self.netstat = netstat or NetStatMonitor()
-        self.articles = articles or ArticleService(self.db_path)
+        self.articles = articles or ArticleService(
+            self.db_path, logger=self.logger
+        )
         super().__init__(server_address, handler_class)
 
 
@@ -881,7 +1065,29 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         if getattr(self.server, "quiet", False):
             return
-        super().log_message(fmt, *args)
+        message = fmt % args if args else fmt
+        logger = getattr(self.server, "logger", None)
+        if logger is not None:
+            logger.event(f"[WEB] {message}")
+        else:
+            super().log_message(fmt, *args)
+
+    def log_request(self, code: Any = "-", size: Any = "-") -> None:
+        if getattr(self.server, "quiet", False):
+            return
+        try:
+            status = int(code)
+        except (TypeError, ValueError):
+            status = 0
+        path = urlparse(getattr(self, "path", "")).path
+        if path == "/api/netstat" and 0 < status < 400:
+            return
+        method = getattr(self, "command", "?")
+        logger = getattr(self.server, "logger", None)
+        if logger is not None:
+            logger.event(f"[WEB] {method} {path} {status}")
+        else:
+            super().log_request(code, size)
 
     def _send_bytes(
         self,
@@ -984,6 +1190,7 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             except NetStatError as exc:
                 self._send_json(503, {"error": str(exc)})
                 return
+            self.server.logger.status(format_netstat_status(data))
             self._send_json(200, data)
             return
 
@@ -1089,6 +1296,7 @@ def create_server(
     netstat: NetStatMonitor | None = None,
     article_client_factory: Callable[[], Any] | None = None,
     article_sleep: Callable[[float], None] = time.sleep,
+    logger: ServerLogger | None = None,
 ) -> NewsHTTPServer:
     path = Path(db_path)
     conn = db.connect(path)
@@ -1096,8 +1304,12 @@ def create_server(
         db.init_db(conn)
     finally:
         conn.close()
+    server_logger = logger or ServerLogger()
     articles = ArticleService(
-        path, client_factory=article_client_factory, sleep=article_sleep
+        path,
+        client_factory=article_client_factory,
+        sleep=article_sleep,
+        logger=server_logger,
     )
     return NewsHTTPServer(
         (host, port),
@@ -1107,6 +1319,7 @@ def create_server(
         quiet=quiet,
         netstat=netstat,
         articles=articles,
+        logger=server_logger,
     )
 
 
@@ -1137,18 +1350,20 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         conn.close()
 
-    server = create_server(args.host, args.port, args.db)
-    print(
-        f"Веб-интерфейс: http://{args.host}:{args.port}/ (БД: {args.db})",
-        flush=True,
+    logger = ServerLogger()
+    server = create_server(args.host, args.port, args.db, logger=logger)
+    logger.event(
+        f"[SERVER] старт: http://{args.host}:{args.port}/ (БД: {args.db})"
     )
-    print("Остановка: Ctrl+C", flush=True)
+    logger.event("[SERVER] остановка: Ctrl+C")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nОстановка сервера.")
+        pass
     finally:
         server.server_close()
+        logger.clear_status()
+        logger.event("[SERVER] остановлен")
     return 0
 
 

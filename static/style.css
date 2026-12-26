@@ -2,12 +2,64 @@
   color-scheme: light;
   --bg: #f3f4f6;
   --surface: #ffffff;
+  --surface-alt: #fafafa;
   --text: #111827;
+  --summary-text: #374151;
   --muted: #6b7280;
   --border: #e5e7eb;
   --accent: #1d4ed8;
+  --accent-hover: #1e40af;
   --accent-soft: #eef2ff;
   --accent-text: #3730a3;
+  --on-accent: #ffffff;
+  --topbar-bg: rgba(255, 255, 255, 0.96);
+  --focus-ring: #93c5fd;
+  --secondary-border: #d1d5db;
+  --secondary-bg: #f9fafb;
+  --disabled-border: #cbd5e1;
+  --disabled-bg: #e2e8f0;
+  --disabled-text: #64748b;
+  --placeholder-border: #cbd5e1;
+  --placeholder-bg: #f8fafc;
+  --placeholder-text: #94a3b8;
+  --placeholder-strong: #64748b;
+  --reactions-bg: #f1f5f9;
+  --reactions-text: #334155;
+  --error-border: #fecaca;
+  --error-bg: #fef2f2;
+  --error-text: #991b1b;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f172a;
+  --surface: #1e293b;
+  --surface-alt: #172033;
+  --text: #f1f5f9;
+  --summary-text: #d1d5db;
+  --muted: #94a3b8;
+  --border: #334155;
+  --accent: #60a5fa;
+  --accent-hover: #93c5fd;
+  --accent-soft: #1e3a5f;
+  --accent-text: #bfdbfe;
+  --on-accent: #0b1220;
+  --topbar-bg: rgba(15, 23, 42, 0.96);
+  --focus-ring: #60a5fa;
+  --secondary-border: #475569;
+  --secondary-bg: #273449;
+  --disabled-border: #475569;
+  --disabled-bg: #334155;
+  --disabled-text: #94a3b8;
+  --placeholder-border: #475569;
+  --placeholder-bg: #111c30;
+  --placeholder-text: #94a3b8;
+  --placeholder-strong: #cbd5e1;
+  --reactions-bg: #334155;
+  --reactions-text: #e2e8f0;
+  --error-border: #7f1d1d;
+  --error-bg: #2a1215;
+  --error-text: #fca5a5;
 }
 
 * {
@@ -27,7 +79,7 @@ body {
   position: sticky;
   top: 0;
   z-index: 10;
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--topbar-bg);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(6px);
 }
@@ -92,12 +144,37 @@ body {
   text-decoration: underline;
 }
 
+.theme-toggle {
+  flex: 0 0 auto;
+  width: 2.15rem;
+  height: 2.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--secondary-border);
+  border-radius: 8px;
+  background: var(--secondary-bg);
+  color: var(--text);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  border-color: var(--accent);
+}
+
+.theme-toggle:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .refresh-button {
   flex: 0 0 auto;
   border: 1px solid var(--accent);
   border-radius: 8px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
   padding: 0.55rem 1.05rem;
   font: inherit;
   font-weight: 600;
@@ -105,18 +182,18 @@ body {
 }
 
 .refresh-button:hover:not(:disabled) {
-  background: #1e40af;
+  background: var(--accent-hover);
 }
 
 .refresh-button:focus-visible {
-  outline: 3px solid #93c5fd;
+  outline: 3px solid var(--focus-ring);
   outline-offset: 2px;
 }
 
 .refresh-button:disabled {
-  border-color: #cbd5e1;
-  background: #e2e8f0;
-  color: #64748b;
+  border-color: var(--disabled-border);
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
   cursor: wait;
 }
 
@@ -224,7 +301,7 @@ body {
 
 .summary {
   margin: 0 0 0.65rem;
-  color: #374151;
+  color: var(--summary-text);
   overflow-wrap: anywhere;
 }
 
@@ -243,9 +320,9 @@ body {
 
 .comments-button {
   padding: 0.28rem 0.65rem;
-  border: 1px solid #d1d5db;
+  border: 1px solid var(--secondary-border);
   border-radius: 6px;
-  background: #f9fafb;
+  background: var(--secondary-bg);
   color: var(--muted);
   font: inherit;
   font-size: 0.84rem;
@@ -259,10 +336,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--placeholder-border);
   border-radius: 8px;
-  background: #f8fafc;
-  color: #94a3b8;
+  background: var(--placeholder-bg);
+  color: var(--placeholder-text);
   text-align: center;
   font-size: 0.78rem;
   line-height: 1.3;
@@ -303,10 +380,10 @@ body {
 
 .article-error {
   padding: 0.6rem 0.8rem;
-  border: 1px solid #fecaca;
+  border: 1px solid var(--error-border);
   border-radius: 8px;
-  background: #fef2f2;
-  color: #991b1b;
+  background: var(--error-bg);
+  color: var(--error-text);
 }
 
 .article-images {
@@ -324,17 +401,17 @@ body {
   align-items: center;
   justify-content: center;
   gap: 0.35rem;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--placeholder-border);
   border-radius: 8px;
-  background: #f8fafc;
-  color: #64748b;
+  background: var(--placeholder-bg);
+  color: var(--placeholder-strong);
   text-align: center;
   font-size: 0.86rem;
 }
 
 .article-image-placeholder small {
   max-width: 100%;
-  color: #94a3b8;
+  color: var(--placeholder-text);
   font-size: 0.72rem;
   overflow-wrap: anywhere;
 }
@@ -342,8 +419,8 @@ body {
 .article-reactions {
   padding: 0.05rem 0.55rem;
   border-radius: 999px;
-  background: #f1f5f9;
-  color: #334155;
+  background: var(--reactions-bg);
+  color: var(--reactions-text);
   font-weight: 600;
 }
 
@@ -362,23 +439,32 @@ body {
   border: 1px solid var(--accent);
   border-radius: 8px;
   background: var(--accent);
-  color: #ffffff;
+  color: var(--on-accent);
   padding: 0.45rem 0.9rem;
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 
+.load-comments-button:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.load-comments-button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .load-comments-button:disabled {
-  border-color: #cbd5e1;
-  background: #e2e8f0;
-  color: #64748b;
+  border-color: var(--disabled-border);
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
   cursor: wait;
 }
 
 .comments-error {
   margin: 0.55rem 0 0;
-  color: #991b1b;
+  color: var(--error-text);
   font-size: 0.88rem;
 }
 
@@ -392,7 +478,7 @@ body {
   padding: 0.7rem 0.85rem;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #fafafa;
+  background: var(--surface-alt);
 }
 
 .comment-head {
@@ -429,7 +515,7 @@ body {
 .empty {
   margin: 0;
   padding: 1.5rem 1rem;
-  border: 1px dashed #cbd5e1;
+  border: 1px dashed var(--placeholder-border);
   border-radius: 10px;
   background: var(--surface);
   color: var(--muted);

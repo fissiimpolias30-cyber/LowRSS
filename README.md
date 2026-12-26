@@ -94,6 +94,10 @@ python3 web.py --host 0.0.0.0 --port 8765
   `<img>` нет);
 - строку сети в шапке `Сеть: ↓ X КБ/с ↑ Y КБ/с` (опрос `/api/netstat` раз в 2 секунды;
   при ошибке — `Сеть: N/A`, лента продолжает работать);
+- кнопку переключения светлой/тёмной темы в шапке обеих страниц (`data-theme` на
+  `<html>`, выбор хранится в `localStorage` под ключом `lowrss-theme`, при первом
+  входе учитывается `prefers-color-scheme`; inline-скрипт в `<head>` применяет тему
+  до отрисовки CSS);
 - кнопку «Обновить» и панель статуса.
 
 Страница `/article/<id>` при первом открытии скачивает HTML статьи (1 запрос, таймаут,
@@ -244,6 +248,22 @@ parse_comments(html, url) -> list[dict] | None  # None — комментари�
 `fetch.py` дополнительно пишет в итоговый JSON и `last_result` среднюю скорость
 запуска: `avg_speed_bytes_s` и `avg_speed_kib_s`.
 
+## Лог сервера
+
+`web.py` выводит события через `ServerLogger` с общим `threading.Lock`:
+
+- если `stdout` — терминал, `/api/netstat` обновляет одну строку на месте
+  (`\r\x1b[KСеть: ↓ 14.2 КБ/с ↑ 0.8 КБ/с | 06:05:44`) без перевода строки; перед
+  важным событием строка очищается, событие печатается с новой строки, затем
+  статус-строка возвращается;
+- если `stdout` не TTY, строка сети не выводится вовсе;
+- отдельные `GET /api/netstat 200` в лог не попадают; обычные запросы пишутся
+  компактно (`[WEB] GET / 200`), ошибки 4xx/5xx не теряются;
+- события имеют префиксы `[RSS]`, `[ARTICLE]`, `[COMMENTS]`, `[REFRESH]`,
+  `[SERVER]`, например: `[RSS] OpenNET.ru: получено 10, новых 2, пропущено 8`,
+  `[ARTICLE] OpenNET.ru #12: скачано 45.3 КБ за 0.42 с`,
+  `[COMMENTS] OpenNET.ru #12: загружено 3 комментариев`.
+
 ## Сетевые ограничения
 
 - `User-Agent`: `NewsAggregator/1.0 (Debian 12; Python 3; +https://example.invalid/news-aggregator)`.
@@ -301,7 +321,7 @@ sqlite3 -header -column news.db \
 
 ```bash
 python3 test_fetch.py       # 12 тестов
-python3 test_web.py         # 10 тестов
+python3 test_web.py         # 15 тестов
 python3 test_adapters.py    # 5 тестов
 # или всё сразу:
 python3 -m unittest -v test_fetch test_web test_adapters
@@ -320,7 +340,8 @@ URL, robots.txt (запрет, 404), свежий кэш без сетевого
 и кэшированием статьи, `POST /api/article/<id>/comments` (загрузка и повторный ответ из
 кэша), 404 для неизвестной статьи, `GET /api/articles`, `POST /api/refresh` → 202,
 статус `running`, повторный POST → 409, завершение фоновой задачи, обновление списка
-после неё и `GET /api/log`.
+после неё, `GET /api/log`, форматирование TTY-статуса и событий логгера, отсутствие
+спама `/api/netstat` в логе, кнопку темы и тёмную палитру CSS.
 
 `test_adapters.py` проверяет адаптеры OpenNET.ru и Kod.ru на HTML-фикстурах из
 `tests/fixtures/`: текст статьи, порядок картинок, число комментариев, оценки статьи

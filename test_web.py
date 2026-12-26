@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import tempfile
 import threading
@@ -17,8 +18,11 @@ import db
 from fetch import HttpResponse
 from web import (
     NetStatMonitor,
+    RefreshManager,
+    ServerLogger,
     create_server,
     describe_last_result,
+    format_netstat_status,
     parse_proc_net_dev,
 )
 
@@ -177,6 +181,10 @@ class WebSmokeTest(unittest.TestCase):
             str, tuple[int, bytes, dict[str, str]] | Exception
         ] = {}
         self.article_calls: list[str] = []
+        self.log_buffer = io.StringIO()
+        self.logger = ServerLogger(
+            self.log_buffer, is_tty=True, lock=threading.Lock()
+        )
         self.server = create_server(
             "127.0.0.1",
             0,
@@ -188,6 +196,7 @@ class WebSmokeTest(unittest.TestCase):
                 self.article_routes, self.article_calls
             ),
             article_sleep=lambda _delay: None,
+            logger=self.logger,
         )
         self.port = self.server.server_port
         self.server_thread = threading.Thread(
@@ -248,6 +257,9 @@ class WebSmokeTest(unittest.TestCase):
         self.assertNotIn("<img", text.lower())
         self.assertIn("Обновить", text)
         self.assertIn('id="refresh-btn"', text)
+        self.assertIn('id="theme-toggle"', text)
+        self.assertIn("lowrss-theme", text)
+        self.assertIn("prefers-color-scheme", text)
         self.assertIn('/static/style.css', text)
         self.assertIn('/static/app.js', text)
         self.assertNotIn("cdn.", text.lower())
@@ -344,6 +356,8 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("Оригинал ↗", text)
         self.assertIn(f'href="{article_url}"', text)
         self.assertIn("Загрузить комментарии", text)
+        self.assertIn('id="theme-toggle"', text)
+        self.assertIn("lowrss-theme", text)
         self.assertNotIn("<img", text.lower())
         self.assertEqual(self.article_calls, [article_url])
 
@@ -511,6 +525,100 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("пропущено 17", text)
         self.assertIn("Kod.ru (rss: HTTP 500)", text)
         self.assertIn("OpenNET.ru: HTTP 503; старый кэш", text)
+
+    def test_server_logger_tty_status_and_event_formatting(self) -> None:
+        buffer = io.StringIO()
+        logger = ServerLogger(buffer, is_tty=True)
+        status = format_netstat_status(
+            {"rx_kib_s": 14.2, "tx_kib_s": 0.8},
+            now=datetime(2026, 12, 26, 6, 5, 44),
+        )
+        self.assertEqual(status, "Сеть: ↓ 14.2 КБ/с ↑ 0.8 КБ/с | 06:05:44")
+
+        logger.status(status)
+        self.assertEqual(buffer.getvalue(), "\r\x1b[K" + status)
+
+        logger.event("[ARTICLE] OpenNET.ru #1: из кэша")
+        self.assertEqual(
+            buffer.getvalue(),
+            "\r\x1b[K"
+            + status
+            + "\r\x1b[K[ARTICLE] OpenNET.ru #1: из кэша\n\r\x1b[K"
+            + status,
+        )
+
+    def test_server_logger_non_tty_is_silent_for_netstat(self) -> None:
+        buffer = io.StringIO()
+        logger = ServerLogger(buffer, is_tty=False)
+        logger.status("Сеть: ↓ 1.0 КБ/с ↑ 0.0 КБ/с | 06:05:44")
+        self.assertEqual(buffer.getvalue(), "")
+
+        logger.event("[RSS] OpenNET.ru: получено 10, новых 2, пропущено 8")
+        self.assertEqual(
+            buffer.getvalue(),
+            "[RSS] OpenNET.ru: получено 10, новых 2, пропущено 8\n",
+        )
+        self.assertNotIn("\x1b", buffer.getvalue())
+
+    def test_netstat_requests_do_not_spam_log_lines(self) -> None:
+        before = len(self.log_buffer.getvalue())
+        for _ in range(2):
+            status, _data = self.get_json("/api/netstat")
+            self.assertEqual(status, 200)
+        written = self.log_buffer.getvalue()[before:]
+        self.assertNotIn("GET /api/netstat", written)
+        self.assertNotIn("\n", written)
+        self.assertIn("\r\x1b[KСеть: ↓", written)
+
+    def test_refresh_logs_rss_sources_and_start_finish(self) -> None:
+        buffer = io.StringIO()
+        logger = ServerLogger(buffer, is_tty=False)
+
+        def runner(_db_path: Path) -> dict[str, Any]:
+            return {
+                "ok": True,
+                "new": 1,
+                "skipped": 2,
+                "duration": 0.5,
+                "sources": [
+                    {
+                        "source": "OpenNET.ru",
+                        "ok": True,
+                        "received": 3,
+                        "new": 1,
+                        "skipped": 2,
+                    },
+                    {"source": "Kod.ru", "ok": False, "error": "HTTP 500"},
+                ],
+            }
+
+        manager = RefreshManager(self.db_path, runner=runner, logger=logger)
+        self.assertTrue(manager.start())
+        deadline = time.time() + 2
+        while time.time() < deadline:
+            if "финиш" in buffer.getvalue() and not manager.status()["running"]:
+                break
+            time.sleep(0.01)
+        self.assertFalse(manager.status()["running"])
+
+        text = buffer.getvalue()
+        self.assertIn("[REFRESH] POST /api/refresh: старт", text)
+        self.assertIn(
+            "[RSS] OpenNET.ru: получено 3, новых 1, пропущено 2", text
+        )
+        self.assertIn("[RSS] Kod.ru: ошибка HTTP 500", text)
+        self.assertIn("[REFRESH] POST /api/refresh: финиш", text)
+
+    def test_theme_css_defines_dark_palette_without_external_assets(self) -> None:
+        status, headers, body = self.request("GET", "/static/style.css")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/css"))
+        text = body.decode("utf-8")
+        self.assertIn(":root", text)
+        self.assertIn('[data-theme="dark"]', text)
+        self.assertIn("color-scheme: dark", text)
+        self.assertNotIn("https://", text)
+        self.assertNotIn("@import", text)
 
 
 if __name__ == "__main__":
