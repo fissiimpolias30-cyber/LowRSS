@@ -1,0 +1,69 @@
+# Changelog
+
+Все заметные изменения LowRSS фиксируются в этом файле.
+
+Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
+версии следуют [Semantic Versioning](https://semver.org/lang/ru/).
+
+## [Unreleased]
+
+## [0.4.1] - 2026-12-27
+
+### Added
+- `APP_VERSION = "0.4.1"` в `config.py`; `/health` и `/api/status` возвращают поле `version`.
+- Подвал страниц `/`, `/settings`, `/article/<id>` выводит `LowRSS v0.4.1`.
+- `CHANGELOG.md` с восстановленной историей `0.1.0`–`0.4.0`.
+- Скилл `.opencode/skills/bump-version/SKILL.md` для аккуратного подъёма версий.
+
+### Changed
+- `README.md` актуализирован: стек, источники, запуск, эндпоинты, возможности, инструменты, тесты.
+- `AGENTS.md` дополнен разделом «Версионирование и документация».
+- `test_web.py` проверяет `version` в `/health` и `/api/status`, а также версию в подвале страниц.
+
+## [0.4.0] - 2026-12-27
+
+### Added
+- Отметка статей прочитанными: поля `is_read`, `read_at`, бейджи «Новое» в ленте,
+  кнопка «Отметить все прочитанными» и `POST /api/articles/read-all`.
+- Безопасное форматирование HTML статьи (`content_html`): абзацы, списки, цитаты,
+  таблицы, `code`/`pre`, санитизация опасных тегов и атрибутов (`adapters/dom.py`).
+- Тесты адаптеров и веба для форматирования, read/unread и миграций БД.
+
+### Changed
+- Карточки ленты, страница статьи и `/api/articles` учитывают статус прочтения.
+- CSS дополнен стилями для бейджей, таблиц, кода и цитат.
+
+## [0.3.0] - 2026-12-27
+
+### Added
+- Источники Overclockers.ru, Shazoo.ru и Igromania.ru (всего 5 источников).
+- Лимит записей на источник `fetch_limit` (0..50): хранение в БД, страница `/settings`,
+  `PATCH /api/sources/<id>` и `POST /api/sources/<id>/limit`.
+- Conditional GET для RSS: `If-None-Match` / `If-Modified-Since`, обработка `304 Not Modified`,
+  сохранение `etag` и `last_modified`.
+- TTY-aware логгер `ServerLogger`: обновляемая строка статуса сети и события с новой строки.
+- Тёмная/светлая тема с сохранением выбора в `localStorage` (`lowrss-theme`).
+- Валидатор адаптеров `tools/validate_adapter.py`, шаблон `adapters/_template.py`,
+  скилл `.opencode/skills/add-rss-source/SKILL.md`, адаптеры Overclockers.ru и Shazoo.ru.
+
+### Changed
+- Веб-интерфейс и документация обновлены под новые источники, лимиты и темы.
+
+## [0.2.0] - 2026-12-26
+
+### Added
+- Счётчик скорости сети: `NetStatMonitor`, `GET /api/netstat`, чтение `/proc/net/dev`,
+  настройка `NET_IFACE` и средняя скорость запуска в итогах `fetch.py`.
+- Адаптеры статей и комментариев OpenNET.ru, Kod.ru и generic (`adapters/`).
+- Загрузка HTML статьи по требованию при открытии `/article/<id>` с кэшированием в БД,
+  кэш комментариев `POST /api/article/<id>/comments`, реакции и комментарии OpenNET.
+- Тесты адаптеров на HTML-фикстурах.
+
+## [0.1.0] - 2026-12-25
+
+### Added
+- Первый MVP: загрузка RSS в SQLite, дедупликация по `guid` и URL, кэш `robots.txt`
+  с TTL 48 часов, ретраи и fallback.
+- Локальный веб-интерфейс `web.py` (`/`, `/api/articles`, `/api/refresh`, `/api/status`,
+  `/api/log`) и терминальный просмотр `list.py`.
+- Базовые тесты `test_fetch.py` и `test_web.py`.

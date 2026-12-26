@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+APP_VERSION = "0.4.1"
+
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = BASE_DIR / "news.db"
 

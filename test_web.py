@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import config
 import db
 from fetch import HttpResponse
 from web import (
@@ -254,6 +255,7 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("Комментарии: N/A", text)
         self.assertIn('class="comments-button"', text)
         self.assertIn("Место для изображения", text)
+        self.assertIn(f"LowRSS v{config.APP_VERSION}", text)
         self.assertNotIn("<img", text.lower())
         self.assertIn("Обновить", text)
         self.assertIn('id="refresh-btn"', text)
@@ -279,6 +281,7 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn('value="10"', text)
         self.assertIn("source-limit-form", text)
         self.assertIn("lowrss-theme", text)
+        self.assertIn(f"LowRSS v{config.APP_VERSION}", text)
 
         status, data = self.get_json("/api/sources")
         self.assertEqual(status, 200)
@@ -349,7 +352,10 @@ class WebSmokeTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertTrue(headers["content-type"].startswith("application/json"))
-        self.assertEqual(json.loads(body.decode("utf-8")), {"status": "ok"})
+        self.assertEqual(
+            json.loads(body.decode("utf-8")),
+            {"status": "ok", "version": config.APP_VERSION},
+        )
 
     def test_parse_proc_net_dev_sums_interfaces_except_lo(self) -> None:
         parsed = parse_proc_net_dev(PROC_NET_DEV_SAMPLE_1, "auto")
@@ -437,6 +443,7 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("Загрузить комментарии", text)
         self.assertIn('id="theme-toggle"', text)
         self.assertIn("lowrss-theme", text)
+        self.assertIn(f"LowRSS v{config.APP_VERSION}", text)
         self.assertNotIn("<img", text.lower())
         self.assertEqual(self.article_calls, [article_url])
 
@@ -525,6 +532,7 @@ class WebSmokeTest(unittest.TestCase):
 
         status, running_status = self.get_json("/api/status")
         self.assertEqual(status, 200)
+        self.assertEqual(running_status["version"], config.APP_VERSION)
         self.assertTrue(running_status["running"])
         self.assertIsNotNone(running_status["started_at"])
 

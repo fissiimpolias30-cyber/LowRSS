@@ -26,6 +26,7 @@ from adapters.dom import sanitize_html
 import db
 import fetch as fetch_module
 from config import (
+    APP_VERSION,
     BASE_DIR,
     DEFAULT_DB,
     NET_IFACE,
@@ -67,6 +68,10 @@ THEME_BUTTON_HTML = (
     '        <button id="theme-toggle" class="theme-toggle" type="button" '
     'aria-label="Переключить тему" title="Переключить тему">🌙</button>'
 )
+
+
+def version_label() -> str:
+    return f"LowRSS v{html.escape(APP_VERSION, quote=True)}"
 
 
 class ServerLogger:
@@ -851,7 +856,8 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
   </main>
 
   <footer class="footer">
-    Данные: локальная SQLite-база news.db. Внешние CDN, шрифты и скрипты не используются.
+    Данные: локальная SQLite-база news.db. Внешние CDN, шрифты и скрипты не используются.<br>
+    {version_label()}
   </footer>
 </body>
 </html>
@@ -931,7 +937,8 @@ def render_settings(sources: list[Mapping[str, Any]]) -> str:
   </main>
 
   <footer class="footer">
-    Изменения сохраняются в таблицу sources локальной SQLite-базы news.db.
+    Изменения сохраняются в таблицу sources локальной SQLite-базы news.db.<br>
+    {version_label()}
   </footer>
 </body>
 </html>
@@ -1132,6 +1139,10 @@ def render_article_page(
     {comments_html}
     </section>
   </main>
+
+  <footer class="footer">
+    {version_label()}
+  </footer>
 </body>
 </html>
 """
@@ -1351,7 +1362,7 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/health":
-            self._send_json(200, {"status": "ok"})
+            self._send_json(200, {"status": "ok", "version": APP_VERSION})
             return
 
         if path == "/api/netstat":
@@ -1397,7 +1408,9 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/status":
-            self._send_json(200, self.server.refresh.status())
+            status = self.server.refresh.status()
+            status["version"] = APP_VERSION
+            self._send_json(200, status)
             return
 
         if path == "/api/log":

@@ -6,15 +6,30 @@
 - Без новых зависимостей: stdlib + `requests`, `feedparser`. Веб — `http.server.ThreadingHTTPServer`.
 
 ## Карта файлов
-- `config.py` — настройки, User-Agent, `ROBOTS_CACHE_TTL` (48ч), `NET_IFACE="auto"`, порт `8765`.
+- `config.py` — `APP_VERSION`, настройки, User-Agent, `ROBOTS_CACHE_TTL` (48ч), `NET_IFACE="auto"`, порт `8765`.
 - `db.py` — таблицы `sources` (вкл. `fetch_limit` 0..50, `etag`, `last_modified`), `articles`, `robots_cache`, `fetch_log`; миграции.
 - `fetch.py` — RSS с conditional GET (`If-None-Match`/`If-Modified-Since`, обработка 304), `fetch_limit=0` пропускает источник, статистика, `--json`.
 - `adapters/` — `opennet.py`, `kodru.py`, `overclockers.py`, `shazoo.py`, `generic.py`, `dom.py`, `_template.py`.
-- `web.py` — `/`, `/health`, `/settings`, `/article/<id>`, `/api/*` (articles, refresh, status, log, netstat, sources, comments).
+- `web.py` — `/`, `/health`, `/settings`, `/article/<id>`, `/api/*` (articles, refresh, status, log, netstat, sources, comments); `/health` и `/api/status` отдают `version`; подвал страниц показывает `LowRSS vX.Y.Z`.
 - `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети.
 - `tools/validate_adapter.py` — валидатор адаптеров (CLI, PASS=0/WARN=1/FAIL=2).
 - `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py`, `test_validator.py`.
+- `CHANGELOG.md` — история версий (Keep a Changelog); обновляется при каждом заметном коммите.
+- `README.md` — обзор, запуск, эндпоинты, возможности, тесты.
 - [.opencode/skills/add-rss-source/SKILL.md](.opencode/skills/add-rss-source/SKILL.md) — скилл добавления нового источника; запуск `python3 tools/validate_adapter.py --url <URL> --json`.
+- [.opencode/skills/bump-version/SKILL.md](.opencode/skills/bump-version/SKILL.md) — скилл подъёма версии и записи в CHANGELOG.
+
+## Версионирование и документация
+- Правило SemVer:
+  - **patch** (`0.x.y`) — багфиксы, документация, мелкие правки;
+  - **minor** (`0.x.0`) — новая фича/источник/эндпоинт;
+  - **major** (`1.0.0`) — ломающие изменения.
+- При любом заметном изменении: поднять `APP_VERSION` в `config.py`, добавить запись в `CHANGELOG.md`;
+  при изменении эндпоинтов/поведения — обновить `README.md` и карту файлов в этом файле.
+- `/health` и `/api/status` отдают версию приложения (`version`).
+- Не делать гигантских скачков версий без необходимости.
+- Команда скилла: `.opencode/skills/bump-version/SKILL.md`.
+- Теги: аннотированные `git tag -a vX.Y.Z -m "..."`.
 
 ## Проверка
 - `python3 -m unittest -v test_fetch test_web test_adapters test_validator`
