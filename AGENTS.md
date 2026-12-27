@@ -7,11 +7,13 @@
 
 ## Карта файлов
 - `config.py` — `APP_VERSION`, настройки, User-Agent, `ROBOTS_CACHE_TTL` (48ч), `NET_IFACE="auto"`, порт `8765`, `IMAGE_PROXY_URL=""`, `IMAGE_CACHE_DIR="image_cache"`, `IMAGE_TIMEOUT=20`.
-- `db.py` — таблицы `sources` (вкл. `fetch_limit` 0..50, `etag`, `last_modified`), `articles`, `robots_cache`, `fetch_log` (stage `robots`/`rss`/`image`); миграции.
+- `db.py` — таблицы `sources` (вкл. `fetch_limit` 0..50, `etag`, `last_modified`), `articles`, `robots_cache`, `fetch_log` (stage `robots`/`rss`/`image`/`article`); миграции.
 - `fetch.py` — RSS с conditional GET (`If-None-Match`/`If-Modified-Since`, обработка 304), `fetch_limit=0` пропускает источник, статистика, `--json`.
 - `adapters/` — `opennet.py`, `kodru.py`, `overclockers.py`, `shazoo.py`, `generic.py`, `dom.py`, `_template.py`.
-- `web.py` — `/`, `/health`, `/settings`, `/article/<id>`, `/favicon.ico` (204), `/api/*` (articles, refresh, status, log, netstat, sources, comments, image/<id>/<index>); `ImageService` кэширует картинки в `image_cache/` (sha256 URL + расширение), опционально через `IMAGE_PROXY_URL`, ошибки пишет в `fetch_log` (`stage='image'`); `/health` и `/api/status` отдают `version`; подвал страниц показывает `LowRSS vX.Y.Z`.
-- `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети, ленивая загрузка картинок по клику (плейсхолдер-кнопка → «Загрузка…» → `<img>`).
+- `web.py` — `/`, `/health`, `/settings`, `/article/<id>` (якорь `#comments`, кнопки обновления статьи/комментариев), `/favicon.ico` (204), `/api/*` (articles, refresh, status, log, netstat, sources, comments + `?force=1`, article/<id>/refresh, image/<id>/<index>); `ImageService` кэширует картинки в `image_cache/` (sha256 URL + расширение), опционально через `IMAGE_PROXY_URL`, ошибки пишет в `fetch_log` (`stage='image'`); `/health` и `/api/status` отдают `version`; подвал страниц показывает `LowRSS vX.Y.Z`; `/static/*` и `/api/image/*` отдают `Cache-Control: public, max-age=3600`.
+- `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети, ленивая загрузка картинок по клику (плейсхолдер-кнопка → «Загрузка…» → `<img>`), плавный скролл к комментариям, восстановление scrollY ленты через `sessionStorage`.
+- `list.py` — терминальный список статей, непрочитанные помечаются `[NEW]`.
+- `.github/workflows/tests.yml` — CI: unittest и `node --check static/app.js` (Python 3.11).
 - `tools/validate_adapter.py` — валидатор адаптеров (CLI, PASS=0/WARN=1/FAIL=2).
 - `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py`, `test_validator.py`.
 - `CHANGELOG.md` — история версий (Keep a Changelog); обновляется при каждом заметном коммите.

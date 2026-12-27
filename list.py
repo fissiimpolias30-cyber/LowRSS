@@ -40,14 +40,21 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect(args.db)
     try:
         db.init_db(conn)
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(articles)").fetchall()
+        }
+        has_is_read = "is_read" in columns
+        is_read_column = "a.is_read" if has_is_read else "0 AS is_read"
         rows = conn.execute(
-            """
+            f"""
             SELECT
                 a.published_at,
                 a.fetched_at,
                 s.name AS source_name,
                 a.title,
-                a.url
+                a.url,
+                {is_read_column}
             FROM articles AS a
             JOIN sources AS s ON s.id = a.source_id
             ORDER BY COALESCE(a.published_at, a.fetched_at) DESC, a.id DESC
@@ -66,6 +73,8 @@ def main(argv: list[str] | None = None) -> int:
     for row in rows:
         date = _display_date(row["published_at"] or row["fetched_at"])
         title = " ".join(str(row["title"]).split())
+        if has_is_read and not int(row["is_read"] or 0):
+            title = f"[NEW] {title}"
         print(f"{date}\t{row['source_name']}\t{title}\t{row['url']}")
     return 0
 

@@ -10,9 +10,10 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 `/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения скачиваются
 только по клику на плейсхолдер и кэшируются на диске в `image_cache/`.
 
-Текущая версия — **LowRSS v0.5.0** (`APP_VERSION` в `config.py`); она отображается в
+Текущая версия — **LowRSS v0.5.1** (`APP_VERSION` в `config.py`); она отображается в
 подвале страниц `/`, `/settings`, `/article/<id>` и возвращается в `/health` и
-`/api/status`.
+`/api/status`. CI (`.github/workflows/tests.yml`) гоняет тесты и проверку JS на push
+и pull request в `main` (Python 3.11).
 
 ## Стек
 
@@ -128,7 +129,10 @@ python3 web.py --host 0.0.0.0 --port 8765
 - Изображения статьи: ленивая загрузка по клику через `/api/image/<id>/<index>`,
   дисковый кэш `image_cache/` (sha256 URL + расширение), опциональный `IMAGE_PROXY_URL`,
   понятные ошибки `502`/`400`/`404` и запись в `fetch_log` (`stage='image'`).
-- Локальная статика без CDN, внешних шрифтов и скриптов; `GET /favicon.ico` → `204`.
+- Локальная статика без CDN, внешних шрифтов и скриптов; `GET /favicon.ico` → `204`;
+  `/static/*` и `/api/image/*` кэшируются с `Cache-Control: public, max-age=3600`.
+- Восстановление прокрутки ленты (`sessionStorage`) при возврате из статьи; в `list.py`
+  непрочитанные статьи помечаются `[NEW]`.
 
 ## Веб-интерфейс
 
@@ -142,7 +146,7 @@ python3 web.py --host 0.0.0.0 --port 8765
 - бейдж «Новое» и метка непрочитанной карточки; кнопка «Отметить все прочитанными»;
 - строка сети в шапке (`/api/netstat` опрос раз в 2 секунды, при ошибке `Сеть: N/A`);
 - кнопка переключения темы, «Обновить», ссылка «Настройки источников» на `/settings`;
-- подвал с `LowRSS v0.5.0`.
+- подвал с `LowRSS v0.5.1`.
 
 Страница `/settings` показывает блок «Настройки источников»: для каждого источника поле
 лимита `0..50`, кнопку «Сохранить» и подсказку ставить `1` для проверки одного URL.
@@ -155,7 +159,12 @@ User-Agent, проверка `robots.txt`), парсит адаптером по
 прочитанной (первый `read_at` сохраняется). Показываются заголовок, дата, текст,
 placeholder-картинки, «Оригинал ↗» и блок комментариев: `N/A` при `comments_count IS NULL`,
 кнопка «Загрузить комментарии» или уже сохранённый список. `POST /api/article/<id>/comments`
-скачивает HTML, вызывает `parse_comments()` и кэширует `comments_json` / `comments_fetched_at`.
+скачивает HTML, вызывает `parse_comments()` и кэширует `comments_json` / `comments_fetched_at`;
+`POST /api/article/<id>/comments?force=1` перекачивает комментарии мимо кэша (кнопка
+«Обновить комментарии»). Кнопка «Обновить статью» вызывает `POST /api/article/<id>/refresh`,
+принудительно перекачивает HTML и обновляет текст/картинки/комментарии/реакции, пишет
+`[ARTICLE] ...: обновлено`; при ошибке возвращает `502` и пишет запись в `fetch_log`
+(`stage='article'`). Ссылка «К комментариям» и якорь `#comments` плавно прокручивают к блоку.
 Картинки показываются как кликабельные кнопки-плейсхолдеры (`data-image-index`).
 Клик запрашивает `GET /api/image/<id>/<index>`, показывает «Загрузка…», затем подменяет
 плейсхолдер на `<img>`; при ошибке выводит сообщение, не ломая страницу.
@@ -180,7 +189,7 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
-| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.5.0"}` |
+| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.5.1"}` |
 | GET | `/favicon.ico` | `204 No Content` (без 404 в логе) |
 | GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
@@ -192,7 +201,8 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | GET | `/api/sources` | Список источников с `fetch_limit`, `etag`, `last_modified` |
 | PATCH | `/api/sources/<id>` | Сохранить `{"fetch_limit": 0..50}`; `400` при ошибке, `404` для неизвестного id |
 | POST | `/api/sources/<id>/limit` | То же, что `PATCH /api/sources/<id>` (алиас) |
-| POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `200` JSON с `comments` |
+| POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `?force=1` — перезагрузка; `200` JSON с `comments` |
+| POST | `/api/article/<id>/refresh` | Принудительно перекачать HTML статьи; `200` JSON, при ошибке `502` + `fetch_log` |
 | GET | `/api/image/<id>/<index>` | Изображение статьи из кэша или загрузка по клику; `404`/`400`/`502` JSON при ошибках |
 | POST | `/api/articles/read-all` | Отметить все статьи прочитанными |
 | GET | `/static/style.css`, `/static/app.js` | Локальная статика |
@@ -319,7 +329,7 @@ sqlite3 -header -column news.db \
 
 ## Инструменты
 
-- `python3 list.py --limit 20` — последние статьи в терминале.
+- `python3 list.py --limit 20` — последние статьи в терминале (непрочитанные с `[NEW]`).
 - `python3 tools/validate_adapter.py --url "<URL статьи>"` — проверка адаптера на живой
   странице; `--html-file tests/fixtures/<site>_article.html` — офлайн; коды выхода:
   0 = PASS, 1 = WARN, 2 = FAIL.
@@ -335,16 +345,18 @@ python3 -m unittest -v test_fetch test_web test_adapters test_validator
 node --check static/app.js
 ```
 
-Сейчас это **69 тестов**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
+Сейчас это **74 теста**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
 (`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag`/`last_modified`),
 дедупликацию, robots.txt (запрет, 404), свежий кэш, ретраи и fallback на старый кэш,
 запись в `fetch_log`. `test_web.py` поднимает настоящий `ThreadingHTTPServer` на
 `127.0.0.1:0` с временной БД, фейковым runner и HTTP-клиентом: `/`, `/settings`,
-`/health` (с `version`), `/api/status` (с `version`), `/article/<id>`, комментарии,
+`/health` (с `version`), `/api/status` (с `version`), `/article/<id>`, комментарии
+(включая `?force=1`), обновление статьи (`POST /api/article/<id>/refresh`, `502` + `fetch_log`),
 `/api/articles`, `/api/refresh` (202/409), `/api/log`, `/api/netstat`, read/unread,
 `/api/articles/read-all`, санитизацию HTML, TTY-логгер, тему, `/api/image/<id>/<index>`
 (кэш без сети, загрузка, прокси/fallback, `502` + `fetch_log` `stage='image'`, запрет
-чужих/внутренних URL), `/favicon.ico` (204), версию `0.5.0` и миграцию `fetch_log`.
+чужих/внутренних URL), `Cache-Control`, `/favicon.ico` (204), `[NEW]` в `list.py`,
+версию `0.5.1` и миграцию `fetch_log`.
 `test_adapters.py` проверяет
 парсеры на фикстурах. `test_validator.py` проверяет валидатор адаптеров. Реальная сеть
 в тестах не используется.

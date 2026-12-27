@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client
 import io
@@ -18,6 +19,7 @@ from urllib.parse import quote
 
 import config
 import db
+import list as list_module
 from fetch import HttpResponse
 from web import (
     NetStatMonitor,
@@ -531,6 +533,134 @@ class WebSmokeTest(unittest.TestCase):
         self.assertNotIn("load-comments-btn", text)
         self.assertEqual(self.article_calls, [article_url, article_url])
 
+    def test_article_refresh_updates_html_and_logs_updated(self) -> None:
+        article_id = self._insert_opennet_article()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        page = body.decode("utf-8")
+        self.assertIn('id="refresh-article-btn"', page)
+        self.assertIn("Обновить статью", page)
+        self.assertIn('id="comments"', page)
+        self.assertIn('href="#comments"', page)
+        self.assertEqual(self.article_calls, [article_url])
+
+        original_html = self.article_routes[article_url][1]
+        assert isinstance(original_html, bytes)
+        self.article_routes[article_url] = (
+            200,
+            original_html.replace(b"VioletOS", b"VioletOS-Updated"),
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+        status, headers, body = self.request(
+            "POST", f"/api/article/{article_id}/refresh"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        payload = json.loads(body.decode("utf-8"))
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["article_id"], article_id)
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        assert row is not None
+        self.assertIn("VioletOS-Updated", row["content_text"])
+        self.assertEqual(row["comments_count"], 3)
+        self.assertEqual(
+            json.loads(row["reactions_json"]),
+            {"plus": 16, "minus": 8, "score": 8},
+        )
+        log_text = self.log_buffer.getvalue()
+        self.assertIn("[ARTICLE]", log_text)
+        self.assertIn("обновлено", log_text)
+
+    def test_article_refresh_error_returns_502_and_logs_fetch_log(self) -> None:
+        article_id = self._insert_opennet_article()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+        self.article_routes[article_url] = (500, b"error", {})
+
+        status, headers, body = self.request(
+            "POST", f"/api/article/{article_id}/refresh"
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        payload = json.loads(body.decode("utf-8"))
+        self.assertIn("error", payload)
+
+        conn = db.connect(self.db_path)
+        try:
+            rows = db.get_fetch_log(conn, 10)
+        finally:
+            conn.close()
+        self.assertTrue(
+            any(
+                item["stage"] == "article"
+                and f"#{article_id}" in str(item["error"])
+                for item in rows
+            )
+        )
+
+    def test_article_comments_force_reloads_cache(self) -> None:
+        article_id = self._insert_opennet_article()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+        status, _headers, _body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+
+        status, _headers, body = self.request(
+            "POST", f"/api/article/{article_id}/comments"
+        )
+        self.assertEqual(status, 200)
+        first = json.loads(body.decode("utf-8"))
+        self.assertFalse(first["cached"])
+        self.assertEqual(first["comments"][0]["author"], "ilnarildarovuch")
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+        original_html = self.article_routes[article_url][1]
+        assert isinstance(original_html, bytes)
+        self.article_routes[article_url] = (
+            200,
+            original_html.replace(
+                b"ilnarildarovuch", b"new_comment_author"
+            ),
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+        status, _headers, body = self.request(
+            "POST", f"/api/article/{article_id}/comments"
+        )
+        self.assertEqual(status, 200)
+        cached = json.loads(body.decode("utf-8"))
+        self.assertTrue(cached["cached"])
+        self.assertEqual(cached["comments"][0]["author"], "ilnarildarovuch")
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+        status, _headers, body = self.request(
+            "POST", f"/api/article/{article_id}/comments?force=1"
+        )
+        self.assertEqual(status, 200)
+        forced = json.loads(body.decode("utf-8"))
+        self.assertFalse(forced["cached"])
+        self.assertEqual(forced["comments"][0]["author"], "new_comment_author")
+        self.assertEqual(
+            self.article_calls, [article_url, article_url, article_url]
+        )
+
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        assert row is not None
+        saved = json.loads(row["comments_json"])
+        self.assertEqual(saved[0]["author"], "new_comment_author")
+
     def test_article_and_comments_return_404_for_unknown_id(self) -> None:
         status, _headers, _body = self.request("GET", "/article/999999")
         self.assertEqual(status, 404)
@@ -987,6 +1117,9 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(body, png_data)
         self.assertEqual(headers["content-type"], "image/png")
         self.assertEqual(headers["x-image-cache"], "HIT")
+        self.assertEqual(
+            headers["cache-control"], "public, max-age=3600"
+        )
         self.assertEqual(self.image_calls, [])
 
         # Повторный клик тоже идёт из кэша без сетевого запроса.
@@ -1169,15 +1302,53 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(body, b"")
 
-    def test_version_0_5_0_in_config_health_and_changelog(self) -> None:
-        self.assertEqual(config.APP_VERSION, "0.5.0")
+    def test_version_0_5_1_in_config_health_and_changelog(self) -> None:
+        self.assertEqual(config.APP_VERSION, "0.5.1")
         status, payload = self.get_json("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload["version"], "0.5.0")
+        self.assertEqual(payload["version"], "0.5.1")
         changelog = (Path(__file__).resolve().parent / "CHANGELOG.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("## [0.5.0]", changelog)
+        self.assertIn("## [0.5.1]", changelog)
+
+    def test_static_and_json_cache_headers(self) -> None:
+        for path in ("/static/style.css", "/static/app.js"):
+            status, headers, _body = self.request("GET", path)
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                headers["cache-control"], "public, max-age=3600"
+            )
+        status, headers, _body = self.request("GET", "/health")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        self.assertEqual(headers["cache-control"], "no-store")
+
+    def test_list_marks_unread_articles_as_new(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            db.mark_all_articles_read(conn, "2026-12-27T00:00:00+00:00")
+            fresh_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'old-1'"
+                ).fetchone()[0]
+            )
+            with conn:
+                conn.execute(
+                    "UPDATE articles SET is_read = 0, read_at = NULL WHERE id = ?",
+                    (fresh_id,),
+                )
+        finally:
+            conn.close()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = list_module.main(["--db", str(self.db_path), "--limit", "10"])
+        self.assertEqual(code, 0)
+        text = output.getvalue()
+        self.assertIn("[NEW] Старая новость", text)
+        self.assertNotIn("[NEW] Свежая", text)
 
 
 class MigrationTest(unittest.TestCase):

@@ -7,6 +7,27 @@
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-27
+
+### Added
+- GitHub Actions CI (`.github/workflows/tests.yml`): тесты на Python 3.11 и `node --check static/app.js` для push/pull_request в `main`.
+- Кнопка «Обновить статью» на `/article/<id>` и `POST /api/article/<id>/refresh`:
+  принудительная перезагрузка HTML с обновлением текста, картинок, комментариев и реакций;
+  при ошибке `502` и запись в `fetch_log` (`stage='article'`).
+- Кнопка «Обновить комментарии» и `POST /api/article/<id>/comments?force=1`
+  для перезагрузки кэша комментариев.
+- Якорь `#comments` и плавный скролл к блоку комментариев.
+- Восстановление позиции прокрутки ленты через `sessionStorage` при возврате из статьи.
+- `[NEW]` у непрочитанных статей в выводе `list.py`.
+- `Cache-Control: public, max-age=3600` для `/static/*` и `/api/image/<id>/<index>`.
+
+### Changed
+- `APP_VERSION = "0.5.1"`; README и `AGENTS.md` актуализированы.
+- Миграция `fetch_log` разрешает `stage='article'`.
+
+### Fixed
+- JSON-ответы единообразно отдаются с `Content-Type: application/json; charset=utf-8`.
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

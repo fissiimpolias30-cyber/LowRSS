@@ -82,6 +82,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   margin: 0;
   background: var(--bg);
@@ -440,6 +444,55 @@ body {
   font-size: 0.82rem;
 }
 
+.comments-link {
+  color: var(--accent);
+  font-size: 0.84rem;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.comments-link:hover,
+.comments-link:focus-visible {
+  text-decoration: underline;
+}
+
+.secondary-button {
+  padding: 0.32rem 0.7rem;
+  border: 1px solid var(--secondary-border);
+  border-radius: 6px;
+  background: var(--secondary-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.84rem;
+  cursor: pointer;
+}
+
+.secondary-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.secondary-button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.secondary-button:disabled {
+  border-color: var(--disabled-border);
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  cursor: wait;
+}
+
+.article-refresh-status {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.article-refresh-status.is-error {
+  color: var(--error-text);
+}
+
 .article-content p {
   margin: 0 0 0.8rem;
   overflow-wrap: anywhere;
@@ -666,6 +719,22 @@ body {
   background: var(--disabled-bg);
   color: var(--disabled-text);
   cursor: wait;
+}
+
+.load-comments-button.secondary {
+  border-color: var(--secondary-border);
+  background: var(--secondary-bg);
+  color: var(--text);
+}
+
+.load-comments-button.secondary:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--secondary-bg);
+}
+
+.article-comments {
+  scroll-margin-top: 5.5rem;
 }
 
 .comments-error {

@@ -65,7 +65,7 @@ CREATE TABLE IF NOT EXISTS fetch_log (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at          TEXT NOT NULL,
     source              TEXT NOT NULL,
-    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image')),
+    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image', 'article')),
     error               TEXT NOT NULL,
     used_fallback_cache INTEGER NOT NULL DEFAULT 0
                             CHECK (used_fallback_cache IN (0, 1))
@@ -80,7 +80,7 @@ CREATE TABLE fetch_log (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at          TEXT NOT NULL,
     source              TEXT NOT NULL,
-    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image')),
+    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image', 'article')),
     error               TEXT NOT NULL,
     used_fallback_cache INTEGER NOT NULL DEFAULT 0
                             CHECK (used_fallback_cache IN (0, 1))
@@ -136,14 +136,14 @@ def init_db(conn: sqlite3.Connection) -> None:
 
 
 def _migrate_fetch_log_stage(conn: sqlite3.Connection) -> None:
-    """Пересоздаёт fetch_log старой схемы, разрешая stage='image'."""
+    """Пересоздаёт fetch_log старой схемы, разрешая stage='image' и 'article'."""
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'fetch_log'"
     ).fetchone()
     if row is None:
         return
     table_sql = str(row["sql"] or "")
-    if "'image'" in table_sql:
+    if all(stage in table_sql for stage in ("'robots'", "'rss'", "'image'", "'article'")):
         return
     conn.execute("ALTER TABLE fetch_log RENAME TO fetch_log_old")
     conn.execute(_FETCH_LOG_TABLE_SQL)

@@ -47,6 +47,7 @@ from config import (
 STATIC_DIR = BASE_DIR / "static"
 ARTICLE_PATH_RE = re.compile(r"^/article/(\d+)/?$")
 ARTICLE_COMMENTS_RE = re.compile(r"^/api/article/(\d+)/comments$")
+ARTICLE_REFRESH_RE = re.compile(r"^/api/article/(\d+)/refresh$")
 IMAGE_PATH_RE = re.compile(r"^/api/image/(\d+)/(\d+)$")
 SOURCE_PATH_RE = re.compile(r"^/api/sources/(\d+)$")
 SOURCE_LIMIT_POST_RE = re.compile(r"^/api/sources/(\d+)/limit$")
@@ -577,36 +578,28 @@ class ArticleService:
         finally:
             client.close()
 
-    def ensure_article(
-        self, article_id: int
-    ) -> tuple[dict[str, Any], str | None]:
-        """Возвращает статью; при первом открытии скачивает и сохраняет HTML."""
-        row = self.get_row(article_id)
-        source = str(row.get("source_name") or "?")
-        if row.get("article_fetched_at"):
-            self._emit(f"[ARTICLE] {source} #{article_id}: из кэша")
-            return row, None
-        started = time.monotonic()
+    def _log_article_error(
+        self, row: Mapping[str, Any], article_id: int, message: str
+    ) -> None:
+        conn = db.connect(self.db_path)
         try:
-            html_text, downloaded_bytes = self._fetch_html(row)
-        except ArticleFetchError as exc:
-            self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
-            return row, str(exc)
-        elapsed = time.monotonic() - started
-        self._emit(
-            f"[ARTICLE] {source} #{article_id}: скачано "
-            f"{downloaded_bytes / 1024:.1f} КБ за {elapsed:.2f} с"
-        )
-
-        adapter = adapters.get_adapter(str(row["url"]))
-        try:
-            parsed = adapter.parse_article(html_text, str(row["url"]))
-        except Exception as exc:  # noqa: BLE001 - ошибка парсера не должна ронять сервер
-            self._emit(
-                f"[ARTICLE] {source} #{article_id}: ошибка разбора статьи: {exc}"
+            db.add_fetch_log(
+                conn,
+                created_at=utc_now_iso(),
+                source=str(row.get("source_name") or f"article #{article_id}"),
+                stage="article",
+                error=f"#{article_id}: {message}",
+                used_fallback_cache=False,
             )
-            return row, f"ошибка разбора статьи: {exc}"
+        except Exception:  # noqa: BLE001 - лог не должен ломать ответ
+            pass
+        finally:
+            conn.close()
 
+    def _save_parsed_article(
+        self, row: Mapping[str, Any], parsed: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        article_id = int(row["id"])
         content_text = str(parsed.get("content_text") or "")
         content_html = str(parsed.get("content_html") or "")
         images = parsed.get("image_urls") or []
@@ -640,12 +633,74 @@ class ArticleService:
             conn.close()
         if updated is None:
             raise ArticleNotFound(f"статья {article_id} не найдена")
-        return updated, None
+        return updated
 
-    def load_comments(self, article_id: int) -> dict[str, Any]:
+    def ensure_article(
+        self, article_id: int
+    ) -> tuple[dict[str, Any], str | None]:
+        """Возвращает статью; при первом открытии скачивает и сохраняет HTML."""
         row = self.get_row(article_id)
         source = str(row.get("source_name") or "?")
-        if row.get("comments_fetched_at"):
+        if row.get("article_fetched_at"):
+            self._emit(f"[ARTICLE] {source} #{article_id}: из кэша")
+            return row, None
+        started = time.monotonic()
+        try:
+            html_text, downloaded_bytes = self._fetch_html(row)
+        except ArticleFetchError as exc:
+            self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
+            return row, str(exc)
+        elapsed = time.monotonic() - started
+        self._emit(
+            f"[ARTICLE] {source} #{article_id}: скачано "
+            f"{downloaded_bytes / 1024:.1f} КБ за {elapsed:.2f} с"
+        )
+
+        adapter = adapters.get_adapter(str(row["url"]))
+        try:
+            parsed = adapter.parse_article(html_text, str(row["url"]))
+        except Exception as exc:  # noqa: BLE001 - ошибка парсера не должна ронять сервер
+            self._emit(
+                f"[ARTICLE] {source} #{article_id}: ошибка разбора статьи: {exc}"
+            )
+            return row, f"ошибка разбора статьи: {exc}"
+
+        updated = self._save_parsed_article(row, parsed)
+        return updated, None
+
+    def refresh_article(self, article_id: int) -> dict[str, Any]:
+        """Принудительно перекачивает HTML статьи и обновляет кэш в БД."""
+        row = self.get_row(article_id)
+        source = str(row.get("source_name") or "?")
+        started = time.monotonic()
+        try:
+            html_text, downloaded_bytes = self._fetch_html(row)
+        except ArticleFetchError as exc:
+            self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
+            self._log_article_error(row, article_id, str(exc))
+            raise
+        adapter = adapters.get_adapter(str(row["url"]))
+        try:
+            parsed = adapter.parse_article(html_text, str(row["url"]))
+        except Exception as exc:  # noqa: BLE001 - ошибка парсера не должна ронять сервер
+            message = f"ошибка разбора статьи: {exc}"
+            self._emit(f"[ARTICLE] {source} #{article_id}: {message}")
+            self._log_article_error(row, article_id, message)
+            raise ArticleFetchError(message) from exc
+        updated = self._save_parsed_article(row, parsed)
+        elapsed = time.monotonic() - started
+        self._emit(
+            f"[ARTICLE] {source} #{article_id}: обновлено "
+            f"{downloaded_bytes / 1024:.1f} КБ за {elapsed:.2f} с"
+        )
+        return updated
+
+    def load_comments(
+        self, article_id: int, *, force: bool = False
+    ) -> dict[str, Any]:
+        row = self.get_row(article_id)
+        source = str(row.get("source_name") or "?")
+        if row.get("comments_fetched_at") and not force:
             comments = _json_list(row.get("comments_json"))
             self._emit(
                 f"[COMMENTS] {source} #{article_id}: из кэша "
@@ -691,7 +746,8 @@ class ArticleService:
         finally:
             conn.close()
         self._emit(
-            f"[COMMENTS] {source} #{article_id}: загружено "
+            f"[COMMENTS] {source} #{article_id}: "
+            f"{'перезагружено' if force else 'загружено'} "
             f"{len(comments)} комментариев"
         )
         return {
@@ -1288,8 +1344,17 @@ def _render_comments_block(row: Mapping[str, Any]) -> str:
     if comments_count is None:
         return '<p class="comments-na">Комментарии: N/A</p>'
 
+    article_id = int(row["id"])
     title = (
         f'<h2 class="comments-title">Комментарии: {int(comments_count)}</h2>'
+    )
+    refresh_button = (
+        f'<button id="refresh-comments-btn" class="load-comments-button secondary" '
+        f'type="button" data-article-id="{article_id}" data-force="1">'
+        f"Обновить комментарии</button>"
+    )
+    error_line = (
+        '<p id="comments-error" class="comments-error" role="alert"></p>'
     )
     if row.get("comments_fetched_at"):
         comments = [
@@ -1298,15 +1363,21 @@ def _render_comments_block(row: Mapping[str, Any]) -> str:
         ]
         if comments:
             items = "\n".join(_render_comment(item) for item in comments)
-            return f'{title}\n    <div class="comments-list">\n{items}\n    </div>'
-        return f'{title}\n    <p class="comments-empty">Комментариев пока нет.</p>'
+            return (
+                f'{title}\n    <div class="comments-list">\n{items}\n    </div>\n'
+                f"    {refresh_button}\n    {error_line}"
+            )
+        return (
+            f'{title}\n    <p class="comments-empty">Комментариев пока нет.</p>\n'
+            f"    {refresh_button}\n    {error_line}"
+        )
 
-    article_id = int(row["id"])
     return (
         f'{title}\n'
         f'    <button id="load-comments-btn" class="load-comments-button" '
         f'type="button" data-article-id="{article_id}">Загрузить комментарии</button>\n'
-        f'    <p id="comments-error" class="comments-error" role="alert"></p>'
+        f"    {refresh_button}\n"
+        f"    {error_line}"
     )
 
 
@@ -1433,7 +1504,10 @@ def render_article_page(
       </div>
       <p class="article-original">
         <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
+        <a class="comments-link" href="#comments">К комментариям</a>
+        <button id="refresh-article-btn" class="secondary-button" type="button" data-article-id="{article_id}">Обновить статью</button>
         <span class="article-loaded-note">{loaded_note}</span>
+        <span id="article-refresh-status" class="article-refresh-status" role="status"></span>
       </p>
       {error_html}
       <div class="article-content">
@@ -1442,7 +1516,7 @@ def render_article_page(
 {images_html}
     </article>
 
-    <section class="article-comments" aria-label="Комментарии">
+    <section id="comments" class="article-comments" aria-label="Комментарии">
     {comments_html}
     </section>
   </main>
@@ -1526,11 +1600,12 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
         content_type: str,
         *,
         extra_headers: dict[str, str] | None = None,
+        cache_control: str = "no-store",
     ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.send_header("X-Content-Type-Options", "nosniff")
         for key, value in (extra_headers or {}).items():
             self.send_header(key, value)
@@ -1734,6 +1809,7 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 data,
                 content_type,
                 extra_headers={"X-Image-Cache": "HIT" if cached else "MISS"},
+                cache_control="public, max-age=3600",
             )
             return
 
@@ -1806,7 +1882,12 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             except OSError:
                 self._send_not_found(path)
                 return
-            self._send_bytes(200, body, content_type)
+            self._send_bytes(
+                200,
+                body,
+                content_type,
+                cache_control="public, max-age=3600",
+            )
             return
 
         self._send_not_found(path)
@@ -1838,8 +1919,15 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
         comments_match = ARTICLE_COMMENTS_RE.match(parsed.path)
         if comments_match:
             article_id = int(comments_match.group(1))
+            force_values = parse_qs(parsed.query).get("force", [])
+            force = any(
+                value.strip().lower() in ("1", "true", "yes", "on")
+                for value in force_values
+            )
             try:
-                result = self.server.articles.load_comments(article_id)
+                result = self.server.articles.load_comments(
+                    article_id, force=force
+                )
             except ArticleNotFound:
                 self._send_json(
                     404, {"error": "not found", "article_id": article_id}
@@ -1851,6 +1939,31 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             self._send_json(200, result)
+            return
+
+        article_refresh_match = ARTICLE_REFRESH_RE.match(parsed.path)
+        if article_refresh_match:
+            article_id = int(article_refresh_match.group(1))
+            try:
+                updated = self.server.articles.refresh_article(article_id)
+            except ArticleNotFound:
+                self._send_json(
+                    404, {"error": "not found", "article_id": article_id}
+                )
+                return
+            except ArticleFetchError as exc:
+                self._send_json(
+                    502, {"error": str(exc), "article_id": article_id}
+                )
+                return
+            self._send_json(
+                200,
+                {
+                    "ok": True,
+                    "article_id": article_id,
+                    "article": article_to_view(updated),
+                },
+            )
             return
 
         if parsed.path == "/api/articles/read-all":

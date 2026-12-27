@@ -8,6 +8,7 @@
   const netstatLine = document.getElementById("netstat");
   const themeToggle = document.getElementById("theme-toggle");
   const THEME_STORAGE_KEY = "lowrss-theme";
+  const FEED_SCROLL_KEY = "lowrss-feed-scroll";
 
   let wasRunning = false;
   let pollTimer = null;
@@ -443,32 +444,153 @@
   }
 
   function setupCommentsButton() {
-    const button = document.getElementById("load-comments-btn");
-    if (!button) {
+    const buttons = document.querySelectorAll(
+      "#load-comments-btn, #refresh-comments-btn"
+    );
+    if (!buttons.length) {
       return;
     }
     const errorLine = document.getElementById("comments-error");
+    buttons.forEach(function (button) {
+      const originalLabel = button.textContent;
+      button.addEventListener("click", async function () {
+        const articleId = button.dataset.articleId;
+        const force = button.dataset.force === "1";
+        button.disabled = true;
+        button.textContent = "Загрузка…";
+        if (errorLine) {
+          errorLine.textContent = "";
+        }
+        try {
+          await getJson(
+            "/api/article/" +
+              encodeURIComponent(String(articleId)) +
+              "/comments" +
+              (force ? "?force=1" : ""),
+            { method: "POST" }
+          );
+          window.location.reload();
+        } catch (error) {
+          button.disabled = false;
+          button.textContent = originalLabel;
+          if (errorLine) {
+            errorLine.textContent =
+              "Не удалось загрузить комментарии: " + error.message;
+          }
+        }
+      });
+    });
+  }
+
+  function setupArticleRefreshButton() {
+    const button = document.getElementById("refresh-article-btn");
+    if (!button) {
+      return;
+    }
+    const status = document.getElementById("article-refresh-status");
+    const originalLabel = button.textContent;
     button.addEventListener("click", async function () {
       const articleId = button.dataset.articleId;
       button.disabled = true;
-      button.textContent = "Загрузка…";
-      if (errorLine) {
-        errorLine.textContent = "";
+      button.textContent = "Обновление…";
+      if (status) {
+        status.textContent = "";
+        status.classList.remove("is-error");
       }
       try {
         await getJson(
-          "/api/article/" + encodeURIComponent(String(articleId)) + "/comments",
+          "/api/article/" +
+            encodeURIComponent(String(articleId)) +
+            "/refresh",
           { method: "POST" }
         );
         window.location.reload();
       } catch (error) {
         button.disabled = false;
-        button.textContent = "Загрузить комментарии";
-        if (errorLine) {
-          errorLine.textContent = "Не удалось загрузить комментарии: " + error.message;
+        button.textContent = originalLabel;
+        if (status) {
+          status.textContent =
+            "Не удалось обновить статью: " + error.message;
+          status.classList.add("is-error");
         }
       }
     });
+  }
+
+  function setupCommentsAnchor() {
+    const links = document.querySelectorAll('a[href="#comments"]');
+    links.forEach(function (link) {
+      link.addEventListener("click", function (event) {
+        const target = document.getElementById("comments");
+        if (!target) {
+          return;
+        }
+        event.preventDefault();
+        if (typeof target.scrollIntoView === "function") {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          window.location.hash = "#comments";
+        }
+      });
+    });
+  }
+
+  function feedSignature() {
+    if (!feed) {
+      return "";
+    }
+    return Array.from(feed.querySelectorAll("[data-article-id]"))
+      .map(function (card) {
+        return card.dataset.articleId;
+      })
+      .join(",");
+  }
+
+  function saveFeedScroll() {
+    if (!feed) {
+      return;
+    }
+    try {
+      window.sessionStorage.setItem(
+        FEED_SCROLL_KEY,
+        JSON.stringify({ y: window.scrollY || 0, signature: feedSignature() })
+      );
+    } catch (error) {
+      // sessionStorage может быть недоступен.
+    }
+  }
+
+  function setupFeedScroll() {
+    if (!feed) {
+      return;
+    }
+    document.addEventListener("click", function (event) {
+      const target = event.target;
+      const link =
+        target && typeof target.closest === "function"
+          ? target.closest('a[href^="/article/"]')
+          : null;
+      if (link) {
+        saveFeedScroll();
+      }
+    });
+    try {
+      const raw = window.sessionStorage.getItem(FEED_SCROLL_KEY);
+      if (!raw) {
+        return;
+      }
+      window.sessionStorage.removeItem(FEED_SCROLL_KEY);
+      const saved = JSON.parse(raw);
+      if (!saved || typeof saved.y !== "number") {
+        return;
+      }
+      if (saved.signature && saved.signature !== feedSignature()) {
+        return;
+      }
+      window.scrollTo(0, saved.y);
+    } catch (error) {
+      // Недоступный sessionStorage или битый JSON — просто не восстанавливаем.
+    }
   }
 
   function setupMarkAllReadButton() {
@@ -539,12 +661,15 @@
 
   async function init() {
     setupThemeToggle();
+    setupFeedScroll();
     if (netstatLine) {
       await pollNetstat();
       window.setInterval(pollNetstat, 2000);
     }
     setupImagePlaceholders();
     setupCommentsButton();
+    setupArticleRefreshButton();
+    setupCommentsAnchor();
     setupMarkAllReadButton();
     setupSourceSettings();
     if (feed) {
