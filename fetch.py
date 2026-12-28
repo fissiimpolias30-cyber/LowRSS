@@ -929,6 +929,17 @@ def _fetch_source(
             print(f"[RSS] {name}: обновлено {updated} записей")
 
 
+def _polite_pause_seconds(conn: Any) -> int:
+    raw = db.get_setting(conn, "polite_pause_sec", "0")
+    try:
+        value = int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 0
+    if 0 <= value <= 10:
+        return value
+    return 0
+
+
 def run_fetch(
     conn: Any,
     *,
@@ -947,9 +958,11 @@ def run_fetch(
 
     robots = RobotsPolicy(conn, client, sleep=sleep)
     fetched_at = _iso_utc(_utc_now())
+    polite_pause = _polite_pause_seconds(conn)
 
     try:
-        for row in db.get_sources(conn):
+        rows = list(db.get_sources(conn))
+        for index, row in enumerate(rows):
             _fetch_source(
                 conn,
                 client,
@@ -961,6 +974,8 @@ def run_fetch(
                 verbose=verbose,
                 sleep=sleep,
             )
+            if polite_pause > 0 and index < len(rows) - 1:
+                sleep(polite_pause)
         stats.bytes_downloaded = client.bytes_downloaded
         stats.requests = client.requests_count
     finally:

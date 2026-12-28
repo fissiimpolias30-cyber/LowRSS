@@ -700,6 +700,8 @@ def search_articles(
             a.summary,
             a.published_at,
             a.fetched_at,
+            a.content_text,
+            a.content_html,
             a.image_urls_json,
             a.comments_count,
             a.reactions_json,

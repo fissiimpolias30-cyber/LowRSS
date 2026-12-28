@@ -15,6 +15,10 @@
 
   let wasRunning = false;
   let pollTimer = null;
+  let showReadingTime = false;
+  let autoRefreshSeconds = 0;
+  let autoRefreshTimer = null;
+  let renderedSignature = null;
 
   function currentTheme() {
     return document.documentElement.getAttribute("data-theme") === "dark"
@@ -258,6 +262,24 @@
     const source = makeElement("span", "source", article.source || "");
     meta.appendChild(time);
     meta.appendChild(source);
+    if (
+      showReadingTime &&
+      article.reading_time_min !== null &&
+      article.reading_time_min !== undefined &&
+      Number(article.text_length || 0) > 0
+    ) {
+      meta.appendChild(
+        makeElement(
+          "span",
+          "reading-meta",
+          "≈ " +
+            Number(article.reading_time_min) +
+            " мин · " +
+            Number(article.text_length) +
+            " симв."
+        )
+      );
+    }
     if (!isRead) {
       meta.appendChild(makeElement("span", "badge-new", "Новое"));
     }
@@ -325,19 +347,44 @@
     return card;
   }
 
+  function articleSignatureItem(article) {
+    return [
+      article.id,
+      article.title,
+      article.summary || "",
+      article.display_date || "",
+      Number(article.is_read || 0),
+      article.comments_count === undefined ? null : article.comments_count,
+      Boolean(article.has_images),
+      article.reading_time_min === undefined
+        ? null
+        : article.reading_time_min,
+      Number(article.text_length || 0),
+    ];
+  }
+
+  function articlesSignature(articles) {
+    if (!Array.isArray(articles)) {
+      return "[]";
+    }
+    return JSON.stringify(articles.map(articleSignatureItem));
+  }
+
   function renderArticles(articles) {
     if (!feed) {
       return;
     }
+    const items = Array.isArray(articles) ? articles : [];
+    renderedSignature = articlesSignature(items);
     feed.textContent = "";
-    if (!Array.isArray(articles) || articles.length === 0) {
+    if (items.length === 0) {
       feed.appendChild(
         makeElement("p", "empty", "Статей пока нет. Нажмите «Обновить».")
       );
       return;
     }
     const fragment = document.createDocumentFragment();
-    articles.forEach(function (article) {
+    items.forEach(function (article) {
       fragment.appendChild(createArticleCard(article));
     });
     feed.appendChild(fragment);
@@ -378,6 +425,73 @@
         statusLine.textContent =
           "Статус: не удалось обновить список — " + error.message;
       }
+    }
+  }
+
+  async function refreshFeedFromDb() {
+    if (!feed || document.hidden) {
+      return;
+    }
+    try {
+      const query = window.location.search || "";
+      const data = await getJson("/api/articles" + query);
+      const articles =
+        data && Array.isArray(data.articles) ? data.articles : [];
+      if (articlesSignature(articles) === renderedSignature) {
+        return;
+      }
+      const scrollY = window.scrollY || 0;
+      renderArticles(articles);
+      if ((window.scrollY || 0) !== scrollY) {
+        window.scrollTo(0, scrollY);
+      }
+    } catch (error) {
+      // Фоновое автообновление не должно мешать чтению.
+    }
+  }
+
+  function scheduleAutoRefresh() {
+    if (autoRefreshTimer !== null) {
+      window.clearTimeout(autoRefreshTimer);
+      autoRefreshTimer = null;
+    }
+    if (!feed || !(autoRefreshSeconds > 0)) {
+      return;
+    }
+    autoRefreshTimer = window.setTimeout(async function () {
+      autoRefreshTimer = null;
+      await refreshFeedFromDb();
+      scheduleAutoRefresh();
+    }, autoRefreshSeconds * 1000);
+  }
+
+  async function loadClientSettings() {
+    try {
+      const data = await getJson("/api/settings");
+      if (data) {
+        if (typeof data.show_reading_time === "boolean") {
+          showReadingTime = data.show_reading_time;
+        }
+        const auto = Number(data.auto_refresh_sec);
+        if (
+          Number.isInteger(auto) &&
+          (auto === 0 || (auto >= 60 && auto <= 3600))
+        ) {
+          autoRefreshSeconds = auto;
+        }
+      }
+    } catch (error) {
+      // Настройки недоступны — используем значения по умолчанию.
+    }
+    if (feed) {
+      if (
+        renderedSignature === null &&
+        feed.dataset &&
+        feed.dataset.initialSignature !== undefined
+      ) {
+        renderedSignature = feed.dataset.initialSignature;
+      }
+      scheduleAutoRefresh();
     }
   }
 
@@ -725,6 +839,54 @@
     });
   }
 
+  function setupBehaviorSettings() {
+    const form = document.getElementById("behavior-settings-form");
+    if (!form) {
+      return;
+    }
+    const autoSelect = document.getElementById("setting-auto-refresh");
+    const readingCheckbox = document.getElementById(
+      "setting-show-reading-time"
+    );
+    const pauseSelect = document.getElementById("setting-polite-pause");
+    const status = document.getElementById("behavior-settings-status");
+    const button = form.querySelector('button[type="submit"]');
+    form.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const payload = {
+        auto_refresh_sec: Number(autoSelect ? autoSelect.value : 0),
+        show_reading_time: Boolean(readingCheckbox && readingCheckbox.checked),
+        polite_pause_sec: Number(pauseSelect ? pauseSelect.value : 0),
+      };
+      if (button) {
+        button.disabled = true;
+      }
+      if (status) {
+        status.textContent = "Сохранение…";
+        status.classList.remove("is-error");
+      }
+      try {
+        await getJson("/api/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (status) {
+          status.textContent = "Сохранено";
+        }
+      } catch (error) {
+        if (status) {
+          status.textContent = "Ошибка: " + error.message;
+          status.classList.add("is-error");
+        }
+      } finally {
+        if (button) {
+          button.disabled = false;
+        }
+      }
+    });
+  }
+
   function setupSourceSettings() {
     const forms = document.querySelectorAll(".source-limit-form");
     const deleteButtons = document.querySelectorAll(".delete-source-button");
@@ -994,9 +1156,11 @@
     setupCommentsAnchor();
     setupMarkAllReadButton();
     setupFilterForm();
+    setupBehaviorSettings();
     setupSourceSettings();
     setupAddSourceForm();
     setupImportSourcesForm();
+    await loadClientSettings();
     if (feed) {
       window.addEventListener("pageshow", function (event) {
         if (event.persisted) {

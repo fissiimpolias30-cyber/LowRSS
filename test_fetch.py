@@ -682,6 +682,51 @@ class FetchSmokeTest(unittest.TestCase):
         self.assertEqual(log["used_fallback_cache"], 0)
         self.assertIn("HTTP 500", log["error"])
 
+    def test_polite_pause_between_sources_uses_settings(self) -> None:
+        second = {
+            "name": "Second Source",
+            "rss_url": "https://second.test/feed.xml",
+            "site_url": "https://second.test/",
+        }
+        db.seed_sources(self.conn, [second])
+        db.set_setting(self.conn, "polite_pause_sec", "2")
+        routes = {
+            ROBOTS_URL: (200, ROBOTS_ALLOW, {"Content-Type": "text/plain"}),
+            FEED_URL: (
+                200,
+                make_rss([make_entry(1)]),
+                {"Content-Type": "application/rss+xml"},
+            ),
+            "https://second.test/robots.txt": (
+                200,
+                ROBOTS_ALLOW,
+                {"Content-Type": "text/plain"},
+            ),
+            "https://second.test/feed.xml": (
+                200,
+                make_rss([make_entry(2)]),
+                {"Content-Type": "application/rss+xml"},
+            ),
+        }
+        client = FakeClient(routes)
+        sleeps: list[float] = []
+        with redirect_stdout(io.StringIO()):
+            stats = run_fetch(
+                self.conn, client=client, sleep=sleeps.append, verbose=False
+            )
+
+        self.assertEqual(stats.new, 2)
+        self.assertEqual(stats.feeds_ok, 2)
+        self.assertEqual(sleeps, [2.0])
+
+        db.set_setting(self.conn, "polite_pause_sec", "0")
+        sleeps = []
+        with redirect_stdout(io.StringIO()):
+            run_fetch(
+                self.conn, client=client, sleep=sleeps.append, verbose=False
+            )
+        self.assertEqual(sleeps, [])
+
     def test_conditional_get_saves_validators_and_handles_304(self) -> None:
         entries = [make_entry(i) for i in range(1, 4)]
         etag = '"feed-v1"'

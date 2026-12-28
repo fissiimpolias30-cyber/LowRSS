@@ -27,6 +27,7 @@ from web import (
     ServerLogger,
     create_server,
     describe_last_result,
+    estimate_reading_time,
     format_netstat_status,
     parse_proc_net_dev,
 )
@@ -1669,6 +1670,191 @@ class WebSmokeTest(unittest.TestCase):
             self.assertEqual(db.get_setting(conn, "future_option"), "43")
         finally:
             conn.close()
+
+    def test_settings_api_get_patch_validation_and_persistence(self) -> None:
+        status, data = self.get_json("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            data,
+            {
+                "auto_refresh_sec": 0,
+                "show_reading_time": False,
+                "polite_pause_sec": 0,
+                "fts_enabled": True,
+            },
+        )
+
+        status, _headers, raw = self.request(
+            "PATCH",
+            "/api/settings",
+            body=json.dumps(
+                {
+                    "auto_refresh_sec": 300,
+                    "show_reading_time": "1",
+                    "polite_pause_sec": 2,
+                    "unknown_option": 123,
+                }
+            ).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        updated = json.loads(raw.decode("utf-8"))
+        self.assertEqual(updated["auto_refresh_sec"], 300)
+        self.assertTrue(updated["show_reading_time"])
+        self.assertEqual(updated["polite_pause_sec"], 2)
+
+        status, data = self.get_json("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["auto_refresh_sec"], 300)
+        self.assertTrue(data["show_reading_time"])
+        self.assertEqual(data["polite_pause_sec"], 2)
+
+        conn = db.connect(self.db_path)
+        try:
+            self.assertEqual(db.get_setting(conn, "auto_refresh_sec"), "300")
+            self.assertEqual(db.get_setting(conn, "show_reading_time"), "1")
+            self.assertEqual(db.get_setting(conn, "polite_pause_sec"), "2")
+        finally:
+            conn.close()
+
+        status, _headers, raw = self.request(
+            "PATCH",
+            "/api/settings",
+            body=json.dumps(
+                {
+                    "auto_refresh_sec": 60,
+                    "show_reading_time": False,
+                    "polite_pause_sec": 10,
+                    "fts_enabled": "0",
+                }
+            ).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+        updated = json.loads(raw.decode("utf-8"))
+        self.assertEqual(updated["auto_refresh_sec"], 60)
+        self.assertFalse(updated["show_reading_time"])
+        self.assertEqual(updated["polite_pause_sec"], 10)
+        self.assertFalse(updated["fts_enabled"])
+
+        bad_payloads = [
+            b"",
+            b"not json",
+            b"[]",
+            b'{"auto_refresh_sec": 30}',
+            b'{"auto_refresh_sec": 3601}',
+            b'{"auto_refresh_sec": true}',
+            b'{"auto_refresh_sec": "60"}',
+            b'{"show_reading_time": "yes"}',
+            b'{"show_reading_time": 2}',
+            b'{"polite_pause_sec": -1}',
+            b'{"polite_pause_sec": 11}',
+            b'{"polite_pause_sec": "2"}',
+            b'{"polite_pause_sec": true}',
+            b'{"fts_enabled": "on"}',
+        ]
+        for body in bad_payloads:
+            with self.subTest(body=body):
+                status, _headers, raw = self.request(
+                    "PATCH", "/api/settings", body=body
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("error", json.loads(raw.decode("utf-8")))
+
+        status, data = self.get_json("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["auto_refresh_sec"], 60)
+        self.assertEqual(data["polite_pause_sec"], 10)
+
+    def test_behavior_settings_page_renders_and_persists_values(self) -> None:
+        status, _headers, body = self.request("GET", "/settings")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn('id="behavior-settings-form"', text)
+        self.assertIn('id="setting-auto-refresh"', text)
+        self.assertIn('id="setting-show-reading-time"', text)
+        self.assertIn('id="setting-polite-pause"', text)
+        self.assertIn("Автообновление ленты", text)
+        self.assertIn("Показывать время чтения и размер текста в карточках", text)
+        self.assertIn("Пауза вежливости между источниками", text)
+        self.assertIn('<option value="900">15 мин</option>', text)
+        self.assertIn('<option value="5">5 с</option>', text)
+
+        status, _headers, _raw = self.request(
+            "PATCH",
+            "/api/settings",
+            body=json.dumps(
+                {
+                    "auto_refresh_sec": 300,
+                    "show_reading_time": "1",
+                    "polite_pause_sec": 3,
+                }
+            ).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+
+        status, _headers, body = self.request("GET", "/settings")
+        text = body.decode("utf-8")
+        self.assertIn('<option value="300" selected>5 мин</option>', text)
+        self.assertIn(
+            'name="show_reading_time" checked>', text
+        )
+        self.assertIn(
+            '<option value="3" selected>3 с</option>', text
+        )
+
+    def test_api_articles_reading_time_and_card_setting(self) -> None:
+        self.assertIsNone(estimate_reading_time(None))
+        self.assertIsNone(estimate_reading_time("   "))
+        self.assertEqual(estimate_reading_time("короткий текст"), 1)
+        long_text = " ".join(["слово"] * 360)
+        self.assertEqual(estimate_reading_time(long_text), 2)
+
+        long_id = self._insert_cached_article(
+            guid="reading-long",
+            title="Длинная статья для чтения",
+            content_text=long_text,
+            content_html="<p>Длинная статья для чтения</p>",
+            url="https://example.test/news/reading-long",
+        )
+        html_id = self._insert_cached_article(
+            guid="reading-html",
+            title="HTML статья для чтения",
+            content_text="",
+            content_html="<p>Один два три</p>",
+            url="https://example.test/news/reading-html",
+        )
+
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        by_title = {item["title"]: item for item in data["articles"]}
+        old = by_title["Старая новость"]
+        self.assertIsNone(old["reading_time_min"])
+        self.assertEqual(old["text_length"], 0)
+        long_item = by_title["Длинная статья для чтения"]
+        self.assertEqual(long_item["id"], long_id)
+        self.assertEqual(long_item["reading_time_min"], 2)
+        self.assertEqual(long_item["text_length"], len(long_text))
+        html_item = by_title["HTML статья для чтения"]
+        self.assertEqual(html_item["id"], html_id)
+        self.assertEqual(html_item["reading_time_min"], 1)
+        self.assertEqual(html_item["text_length"], len("Один два три"))
+
+        status, _headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertNotIn("reading-meta", text)
+        self.assertNotIn("симв.", text)
+
+        status, _headers, _raw = self.request(
+            "PATCH",
+            "/api/settings",
+            body=b'{"show_reading_time": "1"}',
+        )
+        self.assertEqual(status, 200)
+        status, _headers, body = self.request("GET", "/")
+        text = body.decode("utf-8")
+        self.assertIn("reading-meta", text)
+        self.assertIn(f"≈ 2 мин · {len(long_text)} симв.", text)
+        self.assertIn("≈ 1 мин · 12 симв.", text)
 
     def test_fts_index_updates_on_insert_metadata_content_and_comments(self) -> None:
         conn = db.connect(self.db_path)

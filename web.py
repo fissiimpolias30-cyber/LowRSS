@@ -1325,7 +1325,71 @@ def format_display_date(value: Any) -> str:
     return moment.strftime("%Y-%m-%d %H:%M UTC")
 
 
+def estimate_reading_time(text: Any) -> int | None:
+    """Оценка времени чтения: ~180 слов/мин, минимум 1 минута."""
+    if text is None:
+        return None
+    content = str(text).strip()
+    if not content:
+        return None
+    words = len(content.split())
+    if words == 0:
+        return None
+    return max(1, (words + 179) // 180)
+
+
+def _article_content_metrics(row: Mapping[str, Any]) -> tuple[int | None, int]:
+    text = str(row.get("content_text") or "").strip()
+    if not text:
+        raw_html = str(row.get("content_html") or "").strip()
+        if raw_html:
+            text = text_of(parse_html(raw_html)).strip()
+    if not text:
+        return None, 0
+    return estimate_reading_time(text), len(text)
+
+
+def _parse_bool_setting(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str) and value.strip() in ("0", "1"):
+        return value.strip() == "1"
+    return None
+
+
+def load_behavior_settings(conn: Any) -> dict[str, Any]:
+    auto_raw = db.get_setting(conn, "auto_refresh_sec", "0")
+    try:
+        auto_refresh = int(str(auto_raw).strip())
+    except (TypeError, ValueError):
+        auto_refresh = 0
+    if not (auto_refresh == 0 or 60 <= auto_refresh <= 3600):
+        auto_refresh = 0
+
+    show = _parse_bool_setting(
+        db.get_setting(conn, "show_reading_time", "0")
+    )
+    polite_raw = db.get_setting(conn, "polite_pause_sec", "0")
+    try:
+        polite_pause = int(str(polite_raw).strip())
+    except (TypeError, ValueError):
+        polite_pause = 0
+    if not 0 <= polite_pause <= 10:
+        polite_pause = 0
+
+    fts = _parse_bool_setting(db.get_setting(conn, "fts_enabled", "1"))
+    return {
+        "auto_refresh_sec": auto_refresh,
+        "show_reading_time": bool(show) if show is not None else False,
+        "polite_pause_sec": polite_pause,
+        "fts_enabled": bool(fts) if fts is not None else True,
+    }
+
+
 def article_to_view(row: dict[str, Any]) -> dict[str, Any]:
+    reading_time_min, text_length = _article_content_metrics(row)
     return {
         "id": row["id"],
         "source": row["source_name"],
@@ -1338,6 +1402,8 @@ def article_to_view(row: dict[str, Any]) -> dict[str, Any]:
         "has_images": row["image_urls_json"] not in _IMAGE_JSON_EMPTY,
         "is_read": int(row.get("is_read") or 0),
         "read_at": row.get("read_at"),
+        "reading_time_min": reading_time_min,
+        "text_length": text_length,
     }
 
 
@@ -1509,7 +1575,9 @@ def _export_links_html(article_id: int) -> str:
     )
 
 
-def _card_html(article: dict[str, Any]) -> str:
+def _card_html(
+    article: dict[str, Any], *, show_reading_time: bool = False
+) -> str:
     title = html.escape(str(article["title"]), quote=True)
     href = html.escape(_safe_href(article["url"]), quote=True)
     source = html.escape(str(article["source"]), quote=True)
@@ -1517,6 +1585,16 @@ def _card_html(article: dict[str, Any]) -> str:
     published_at = html.escape(str(article["published_at"] or ""), quote=True)
     comments = article["comments_count"]
     comments_label = "N/A" if comments is None else str(comments)
+
+    reading_html = ""
+    reading_time = article.get("reading_time_min")
+    text_length = int(article.get("text_length") or 0)
+    if show_reading_time and reading_time is not None and text_length > 0:
+        reading_html = (
+            '\n            <span class="reading-meta">'
+            f"≈ {int(reading_time)} мин · {text_length} симв."
+            "</span>"
+        )
 
     summary_html = ""
     if article["summary"]:
@@ -1531,7 +1609,7 @@ def _card_html(article: dict[str, Any]) -> str:
         <div class="news-main">
           <div class="news-meta">
             <time datetime="{published_at}">{display_date}</time>
-            <span class="source">{source}</span>{new_badge}
+            <span class="source">{source}</span>{reading_html}{new_badge}
           </div>
           <div class="news-title-row">
             <h2 class="news-title"><a href="/article/{int(article['id'])}">{title}</a></h2>
@@ -1622,19 +1700,44 @@ def _filters_html(
     </form>"""
 
 
+def _articles_signature(articles: list[dict[str, Any]]) -> str:
+    items = [
+        [
+            article.get("id"),
+            article.get("title"),
+            article.get("summary") or "",
+            article.get("display_date") or "",
+            int(article.get("is_read") or 0),
+            article.get("comments_count"),
+            bool(article.get("has_images")),
+            article.get("reading_time_min"),
+            int(article.get("text_length") or 0),
+        ]
+        for article in articles
+    ]
+    return json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+
+
 def render_index(
     articles: list[dict[str, Any]],
     status: dict[str, Any],
     *,
     filters: Mapping[str, Any] | None = None,
     sources: list[Mapping[str, Any]] | None = None,
+    show_reading_time: bool = False,
 ) -> str:
     filters = filters or {}
     if articles:
-        feed_html = "\n".join(_card_html(article) for article in articles)
+        feed_html = "\n".join(
+            _card_html(article, show_reading_time=show_reading_time)
+            for article in articles
+        )
     else:
         feed_html = '      <p class="empty">Статей пока нет. Нажмите «Обновить».</p>'
     filters_html = _filters_html(filters, sources or [])
+    feed_signature = html.escape(
+        _articles_signature(articles), quote=True
+    )
 
     return f"""<!doctype html>
 <html lang="ru">
@@ -1676,7 +1779,7 @@ def render_index(
       </div>
     </section>
 
-    <section id="feed" class="feed" aria-label="Лента новостей">
+    <section id="feed" class="feed" data-initial-signature="{feed_signature}" aria-label="Лента новостей">
 {feed_html}
     </section>
   </main>
@@ -2012,7 +2115,33 @@ def _source_settings_html(row: Mapping[str, Any]) -> str:
       </form>"""
 
 
-def render_settings(sources: list[Mapping[str, Any]]) -> str:
+def _settings_select_html(
+    options: list[tuple[int, str]], current: int
+) -> str:
+    values = list(options)
+    if all(value != current for value, _label in values):
+        values.append((current, f"{current} сек"))
+    return "".join(
+        f'<option value="{value}"'
+        f'{" selected" if value == current else ""}>{html.escape(label, quote=True)}</option>'
+        for value, label in values
+    )
+
+
+def render_settings(
+    sources: list[Mapping[str, Any]],
+    behavior: Mapping[str, Any] | None = None,
+) -> str:
+    behavior = behavior or {}
+    auto_refresh = int(behavior.get("auto_refresh_sec") or 0)
+    show_reading = bool(behavior.get("show_reading_time"))
+    polite_pause = int(behavior.get("polite_pause_sec") or 0)
+    auto_options = [(0, "Выкл"), (60, "1 мин"), (300, "5 мин"), (900, "15 мин")]
+    pause_options = [(0, "0 с"), (1, "1 с"), (2, "2 с"), (3, "3 с"), (5, "5 с")]
+    auto_select_html = _settings_select_html(auto_options, auto_refresh)
+    pause_select_html = _settings_select_html(pause_options, polite_pause)
+    reading_checked = " checked" if show_reading else ""
+
     rows_html = "\n".join(_source_settings_html(row) for row in sources)
     if not rows_html:
         rows_html = '<p class="empty">Источников пока нет.</p>'
@@ -2052,6 +2181,26 @@ def render_settings(sources: list[Mapping[str, Any]]) -> str:
       <div class="settings-list">
 {rows_html}
       </div>
+    </section>
+
+    <section class="settings-panel" aria-label="Поведение">
+      <h2 class="settings-section-title">Поведение</h2>
+      <p class="settings-note">Автообновление ленты перечитывает локальную БД и не запускает загрузку источников.</p>
+      <form id="behavior-settings-form" class="behavior-form">
+        <label class="source-form-field">Автообновление ленты
+          <select id="setting-auto-refresh" class="source-form-input" name="auto_refresh_sec">{auto_select_html}</select>
+        </label>
+        <label class="behavior-check">
+          <input id="setting-show-reading-time" type="checkbox" name="show_reading_time"{reading_checked}> Показывать время чтения и размер текста в карточках
+        </label>
+        <label class="source-form-field">Пауза вежливости между источниками
+          <select id="setting-polite-pause" class="source-form-input" name="polite_pause_sec">{pause_select_html}</select>
+        </label>
+        <div class="source-form-actions">
+          <button class="refresh-button" type="submit">Сохранить</button>
+          <span id="behavior-settings-status" class="source-limit-status" role="status"></span>
+        </div>
+      </form>
     </section>
 
     <section class="settings-panel" aria-label="Добавление источника">
@@ -2626,6 +2775,83 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             return None, "fetch_limit должен быть целым числом от 0 до 50"
         return value, None
 
+    def _update_settings(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(
+                400, {"error": "ожидается JSON-объект настроек"}
+            )
+            return
+        if not isinstance(payload, dict):
+            self._send_json(
+                400, {"error": "ожидается JSON-объект настроек"}
+            )
+            return
+
+        updates: dict[str, str] = {}
+        if "auto_refresh_sec" in payload:
+            value = payload["auto_refresh_sec"]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not (value == 0 or 60 <= value <= 3600)
+            ):
+                self._send_json(
+                    400,
+                    {
+                        "error": "auto_refresh_sec должен быть 0 или целым числом от 60 до 3600"
+                    },
+                )
+                return
+            updates["auto_refresh_sec"] = str(value)
+        if "show_reading_time" in payload:
+            parsed = _parse_bool_setting(payload["show_reading_time"])
+            if parsed is None:
+                self._send_json(
+                    400,
+                    {
+                        "error": "show_reading_time должен быть bool или \"0\"/\"1\""
+                    },
+                )
+                return
+            updates["show_reading_time"] = "1" if parsed else "0"
+        if "polite_pause_sec" in payload:
+            value = payload["polite_pause_sec"]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 0 <= value <= 10
+            ):
+                self._send_json(
+                    400,
+                    {
+                        "error": "polite_pause_sec должен быть целым числом от 0 до 10"
+                    },
+                )
+                return
+            updates["polite_pause_sec"] = str(value)
+        if "fts_enabled" in payload:
+            parsed = _parse_bool_setting(payload["fts_enabled"])
+            if parsed is None:
+                self._send_json(
+                    400,
+                    {
+                        "error": "fts_enabled должен быть bool или \"0\"/\"1\""
+                    },
+                )
+                return
+            updates["fts_enabled"] = "1" if parsed else "0"
+
+        conn = db.connect(self.server.db_path)
+        try:
+            for key, value in updates.items():
+                db.set_setting(conn, key, value)
+            behavior = load_behavior_settings(conn)
+        finally:
+            conn.close()
+        self._send_json(200, behavior)
+
     def _update_source_limit(self, source_id: int, body: bytes) -> None:
         fetch_limit, error = self._parse_fetch_limit(body)
         if error is not None or fetch_limit is None:
@@ -2982,11 +3208,16 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             conn = db.connect(self.server.db_path)
             try:
                 sources = [dict(row) for row in db.get_sources(conn)]
+                behavior = load_behavior_settings(conn)
             finally:
                 conn.close()
             status = self.server.refresh.status()
             body = render_index(
-                articles, status, filters=filters, sources=sources
+                articles,
+                status,
+                filters=filters,
+                sources=sources,
+                show_reading_time=bool(behavior["show_reading_time"]),
             ).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
             return
@@ -2995,9 +3226,10 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             conn = db.connect(self.server.db_path)
             try:
                 sources = [dict(row) for row in db.get_sources(conn)]
+                behavior = load_behavior_settings(conn)
             finally:
                 conn.close()
-            body = render_settings(sources).encode("utf-8")
+            body = render_settings(sources, behavior).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
             return
 
@@ -3020,6 +3252,15 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 status.get("last_result"),
             )
             self._send_json(200, stats)
+            return
+
+        if path == "/api/settings":
+            conn = db.connect(self.server.db_path)
+            try:
+                behavior = load_behavior_settings(conn)
+            finally:
+                conn.close()
+            self._send_json(200, behavior)
             return
 
         if path == "/api/sources":
@@ -3233,6 +3474,9 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
     def do_PATCH(self) -> None:
         parsed = urlparse(self.path)
         body = self._read_optional_body()
+        if parsed.path == "/api/settings":
+            self._update_settings(body)
+            return
         source_match = SOURCE_PATH_RE.match(parsed.path)
         if source_match:
             self._update_source_limit(int(source_match.group(1)), body)
