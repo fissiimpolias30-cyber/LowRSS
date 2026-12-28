@@ -22,6 +22,8 @@ import requests
 import db
 from config import (
     DEFAULT_DB,
+    FETCH_MAX_RETRIES,
+    FETCH_RETRY_DELAY,
     HTTP_TIMEOUT,
     ITEMS_PER_FEED,
     MIN_DOMAIN_INTERVAL,
@@ -132,6 +134,34 @@ class RateLimitedHttpClient:
 
     def close(self) -> None:
         self.session.close()
+
+
+def request_with_retries(
+    client: Any,
+    url: str,
+    *,
+    headers: Mapping[str, str] | None = None,
+    max_retries: int | None = None,
+    retry_delay: float | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> HttpResponse:
+    """GET с повторными попытками при сетевых ошибках (без долбёжки)."""
+    retries = FETCH_MAX_RETRIES if max_retries is None else max(0, int(max_retries))
+    delay = FETCH_RETRY_DELAY if retry_delay is None else float(retry_delay)
+    attempts = retries + 1
+    last_error: Exception | None = None
+    for attempt in range(attempts):
+        if attempt:
+            sleep(delay)
+        try:
+            if headers:
+                return client.get(url, headers=headers)
+            return client.get(url)
+        except (FetchError, OSError, requests.RequestException) as exc:
+            last_error = exc
+    if last_error is None:
+        last_error = FetchError("сетевая ошибка")
+    raise FetchError(f"{last_error}; попыток: {attempts}") from last_error
 
 
 class RobotsInvalidResponse(ValueError):
@@ -615,6 +645,7 @@ class RobotsFallback:
 class RunStats:
     received: int = 0
     new: int = 0
+    updated: int = 0
     skipped: int = 0
     bytes_downloaded: int = 0
     requests: int = 0
@@ -633,6 +664,7 @@ class RunStats:
             "ok": self.feeds_failed == 0,
             "received": self.received,
             "new": self.new,
+            "updated": self.updated,
             "skipped": self.skipped,
             "bytes_downloaded": self.bytes_downloaded,
             "requests": self.requests,
@@ -674,6 +706,20 @@ def _log_issue(
         pass
 
 
+def _metadata_changed(existing: Mapping[str, Any], item: Mapping[str, Any]) -> bool:
+    for field in ("title", "summary", "published_at"):
+        if (existing.get(field) or "") != (item.get(field) or ""):
+            return True
+    old_images = str(existing.get("image_urls_json") or "[]")
+    new_images = str(item.get("image_urls_json") or "[]")
+    if old_images == new_images:
+        return False
+    try:
+        return json.loads(old_images) != json.loads(new_images)
+    except (TypeError, ValueError):
+        return True
+
+
 def _fetch_source(
     conn: Any,
     client: Any,
@@ -684,6 +730,7 @@ def _fetch_source(
     items_per_feed: int,
     stats: RunStats,
     verbose: bool,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> None:
     name = source["name"]
     feed_url = source["rss_url"]
@@ -702,6 +749,7 @@ def _fetch_source(
                 "disabled": True,
                 "received": 0,
                 "new": 0,
+                "updated": 0,
                 "skipped": 0,
             }
         )
@@ -751,7 +799,12 @@ def _fetch_source(
         request_headers["If-Modified-Since"] = str(source["last_modified"])
 
     try:
-        response = client.get(feed_url, headers=request_headers or None)
+        response = request_with_retries(
+            client,
+            feed_url,
+            headers=request_headers or None,
+            sleep=sleep,
+        )
     except Exception as exc:
         fail("rss", str(exc), decision.used_fallback_cache)
         return
@@ -766,6 +819,7 @@ def _fetch_source(
                 "not_modified": True,
                 "received": 0,
                 "new": 0,
+                "updated": 0,
                 "skipped": 0,
             }
         )
@@ -798,6 +852,7 @@ def _fetch_source(
     entries = list(parsed.entries[:source_limit])
     received = len(entries)
     new = 0
+    updated = 0
     skipped = 0
 
     for entry in entries:
@@ -824,9 +879,24 @@ def _fetch_source(
             skipped += 1
             continue
 
-        # Проверка до любых будущих запросов страницы: существующие записи не трогаем.
-        if db.article_exists(conn, item["source_id"], item["guid"], item["url"]):
-            skipped += 1
+        # Существующие записи не скачивают страницу: обновляем только RSS-метаданные.
+        existing = db.get_article_by_identity(
+            conn, item["source_id"], item["guid"], item["url"]
+        )
+        if existing is not None:
+            if _metadata_changed(existing, item):
+                db.update_article_metadata(
+                    conn,
+                    int(existing["id"]),
+                    title=item["title"],
+                    summary=item["summary"],
+                    published_at=item["published_at"],
+                    image_urls_json=item["image_urls_json"],
+                    metadata_updated_at=fetched_at,
+                )
+                updated += 1
+            else:
+                skipped += 1
             continue
 
         if db.insert_article(conn, item):
@@ -837,6 +907,7 @@ def _fetch_source(
 
     stats.received += received
     stats.new += new
+    stats.updated += updated
     stats.skipped += skipped
     stats.feeds_ok += 1
     stats.sources.append(
@@ -845,6 +916,7 @@ def _fetch_source(
             "ok": True,
             "received": received,
             "new": new,
+            "updated": updated,
             "skipped": skipped,
         }
     )
@@ -853,6 +925,8 @@ def _fetch_source(
             f"[RSS] {name}: получено {received}, новых {new}, пропущено {skipped}, "
             f"RSS {_format_int(len(response.content))} Б"
         )
+        if updated:
+            print(f"[RSS] {name}: обновлено {updated} записей")
 
 
 def run_fetch(
@@ -885,6 +959,7 @@ def run_fetch(
                 items_per_feed=items_per_feed,
                 stats=stats,
                 verbose=verbose,
+                sleep=sleep,
             )
         stats.bytes_downloaded = client.bytes_downloaded
         stats.requests = client.requests_count
@@ -899,7 +974,7 @@ def run_fetch(
     if verbose:
         print(
             f"Итого: получено {stats.received}, новых {stats.new}, "
-            f"пропущено {stats.skipped}, скачано "
+            f"обновлено {stats.updated}, пропущено {stats.skipped}, скачано "
             f"{_format_int(stats.bytes_downloaded)} байт "
             f"({stats.bytes_downloaded / 1024:.1f} КиБ), "
             f"HTTP-запросов {stats.requests}, время {stats.duration:.2f} с, "

@@ -464,6 +464,259 @@ def render_safe_html(
     return _SafeHtmlRenderer(base_url, skip).render(node)
 
 
+_MD_SKIP_TAGS = {"script", "style", "noscript", "head", "title"}
+_MD_BR = "\x00MD_BR\x00"
+_MD_INLINE_TAGS = {
+    "a", "abbr", "acronym", "b", "big", "br", "cite", "code", "del", "dfn",
+    "em", "font", "i", "img", "ins", "kbd", "mark", "q", "s", "samp", "small",
+    "span", "strike", "strong", "sub", "sup", "tt", "u", "var",
+}
+_MD_BLOCK_TAGS = {
+    "address", "article", "aside", "blockquote", "dd", "div", "dl", "dt",
+    "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5",
+    "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section",
+    "table", "tbody", "td", "tfoot", "th", "thead", "tr", "ul",
+}
+
+
+class _MarkdownRenderer:
+    """Преобразует DOM статьи в читаемый Markdown без HTML-мусора."""
+
+    def __init__(self, base_url: str = "") -> None:
+        self.base_url = base_url or ""
+
+    def _is_skipped(self, node: Node) -> bool:
+        return node.tag in _MD_SKIP_TAGS
+
+    def _absolute_url(self, value: str) -> str:
+        raw = (value or "").strip()
+        if not raw:
+            return ""
+        absolute = urljoin(self.base_url, raw) if self.base_url else raw
+        parsed = urlparse(absolute)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return absolute
+        return ""
+
+    @staticmethod
+    def _clean_inline(text: str, *, keep_breaks: bool = True) -> str:
+        cleaned = _WS_RE.sub(" ", text).strip()
+        if keep_breaks:
+            return cleaned.replace(_MD_BR, "  \n")
+        cleaned = cleaned.replace(_MD_BR, " ")
+        return _WS_RE.sub(" ", cleaned).strip()
+
+    def _raw_text(self, node: Node | str) -> str:
+        if isinstance(node, str):
+            return node
+        if self._is_skipped(node):
+            return ""
+        if node.tag == "br":
+            return "\n"
+        return "".join(self._raw_text(child) for child in node.children)
+
+    def render(self, node: Node) -> str:
+        return self._render_blocks(node.children)
+
+    def _render_blocks(self, children: list[Node | str]) -> str:
+        blocks: list[str] = []
+        buffer: list[str] = []
+
+        def flush() -> None:
+            if not buffer:
+                return
+            text = "".join(buffer)
+            buffer.clear()
+            cleaned = self._clean_inline(text, keep_breaks=True)
+            if cleaned:
+                blocks.append(cleaned)
+
+        for child in children:
+            if isinstance(child, str):
+                buffer.append(_WS_RE.sub(" ", child))
+                continue
+            if self._is_skipped(child):
+                continue
+            tag = child.tag
+            if tag == "br" or tag == "img" or tag in _MD_INLINE_TAGS:
+                rendered = self._render_inline(child)
+                if rendered:
+                    buffer.append(rendered)
+            elif tag in _MD_BLOCK_TAGS:
+                flush()
+                rendered = self._render_block(child).strip()
+                if rendered:
+                    blocks.append(rendered)
+            else:
+                rendered = self._render_inline(child)
+                if rendered:
+                    buffer.append(rendered)
+        flush()
+        return "\n\n".join(blocks)
+
+    def _render_inline_children(self, children: list[Node | str]) -> str:
+        parts: list[str] = []
+        for child in children:
+            if isinstance(child, str):
+                parts.append(_WS_RE.sub(" ", child))
+            elif not self._is_skipped(child):
+                parts.append(self._render_inline(child))
+        return "".join(parts)
+
+    def _wrap(self, node: Node, marker: str) -> str:
+        inner = self._render_inline_children(node.children)
+        stripped = inner.strip()
+        if not stripped:
+            return ""
+        lead = inner[: len(inner) - len(inner.lstrip())]
+        trail = inner[len(inner.rstrip()) :]
+        return f"{lead}{marker}{stripped}{marker}{trail}"
+
+    def _render_inline(self, node: Node) -> str:
+        if self._is_skipped(node):
+            return ""
+        tag = node.tag
+        if tag == "br":
+            return _MD_BR
+        if tag == "img":
+            src = self._absolute_url(node.get("src"))
+            if not src:
+                return ""
+            alt = _WS_RE.sub(" ", node.get("alt") or "").replace("]", "\\]").strip()
+            return f"![{alt}]({src})"
+        if tag == "a":
+            inner = self._clean_inline(
+                self._render_inline_children(node.children), keep_breaks=False
+            )
+            if not inner:
+                return ""
+            href = self._absolute_url(node.get("href"))
+            return f"[{inner}]({href})" if href else inner
+        if tag in ("strong", "b"):
+            return self._wrap(node, "**")
+        if tag in ("em", "i"):
+            return self._wrap(node, "*")
+        if tag in ("s", "strike", "del"):
+            return self._wrap(node, "~~")
+        if tag in ("code", "tt", "kbd", "samp"):
+            inner = _WS_RE.sub(" ", self._raw_text(node)).strip()
+            if not inner:
+                return ""
+            if "`" in inner:
+                return f"`` {inner} ``"
+            return f"`{inner}`"
+        if tag == "pre":
+            return self._render_pre(node)
+        return self._render_inline_children(node.children)
+
+    def _render_pre(self, node: Node) -> str:
+        text = self._raw_text(node).replace("\r\n", "\n").replace("\r", "\n")
+        text = text.strip("\n")
+        if not text.strip():
+            return ""
+        longest = 0
+        for match in re.finditer(r"`+", text):
+            longest = max(longest, len(match.group(0)))
+        fence = "`" * max(3, longest + 1)
+        return f"{fence}\n{text}\n{fence}"
+
+    def _render_list(self, node: Node, *, ordered: bool) -> str:
+        items: list[str] = []
+        index = 1
+        for child in node.children:
+            if not isinstance(child, Node) or self._is_skipped(child):
+                continue
+            if child.tag != "li":
+                rendered = self._render_block(child).strip()
+                if rendered:
+                    items.append(rendered)
+                continue
+            marker = f"{index}. " if ordered else "- "
+            body = self._render_blocks(child.children).strip()
+            if not body:
+                items.append(marker.rstrip())
+            else:
+                lines = body.splitlines()
+                indent = " " * len(marker)
+                entry = [marker + lines[0]]
+                for line in lines[1:]:
+                    entry.append(indent + line if line.strip() else "")
+                items.append("\n".join(entry))
+            index += 1
+        return "\n".join(items)
+
+    def _render_table(self, node: Node) -> str:
+        rows: list[list[str]] = []
+        for current in node.iter_nodes():
+            if current is node or current.tag != "tr":
+                continue
+            cells: list[str] = []
+            for cell in current.children:
+                if not isinstance(cell, Node) or self._is_skipped(cell):
+                    continue
+                if cell.tag not in ("td", "th"):
+                    continue
+                text = self._clean_inline(
+                    self._render_inline_children(cell.children), keep_breaks=False
+                )
+                cells.append(text.replace("|", "\\|"))
+            if cells:
+                rows.append(cells)
+        if not rows:
+            return ""
+        width = max(len(row) for row in rows)
+        if width == 0:
+            return ""
+        normalized = [row + [""] * (width - len(row)) for row in rows]
+        lines = [
+            "| " + " | ".join(normalized[0]) + " |",
+            "| " + " | ".join("---" for _ in range(width)) + " |",
+        ]
+        for row in normalized[1:]:
+            lines.append("| " + " | ".join(row) + " |")
+        return "\n".join(lines)
+
+    def _render_block(self, node: Node) -> str:
+        if self._is_skipped(node):
+            return ""
+        tag = node.tag
+        if tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            level = int(tag[1])
+            inner = self._clean_inline(
+                self._render_inline_children(node.children), keep_breaks=False
+            )
+            return f"{'#' * level} {inner}" if inner else ""
+        if tag == "p":
+            return self._clean_inline(
+                self._render_inline_children(node.children), keep_breaks=True
+            )
+        if tag == "pre":
+            return self._render_pre(node)
+        if tag in ("ul", "ol"):
+            return self._render_list(node, ordered=(tag == "ol"))
+        if tag == "blockquote":
+            inner = self._render_blocks(node.children).strip()
+            if not inner:
+                return ""
+            return "\n".join(
+                "> " + line if line.strip() else ">" for line in inner.splitlines()
+            )
+        if tag == "table":
+            return self._render_table(node)
+        if tag == "hr":
+            return "---"
+        return self._render_blocks(node.children)
+
+
+def html_to_markdown(html_text: str, base_url: str = "") -> str:
+    """Конвертирует HTML статьи в читаемый Markdown (без загрузки картинок)."""
+    if not html_text or not html_text.strip():
+        return ""
+    rendered = _MarkdownRenderer(base_url).render(parse_html(html_text))
+    rendered = re.sub(r"\n{3,}", "\n\n", rendered)
+    return rendered.strip()
+
+
 def sanitize_html(html_text: str, base_url: str = "") -> str:
     """Повторно очищает сохранённый HTML перед выводом в страницу статьи."""
     if not html_text or not html_text.strip():

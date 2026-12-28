@@ -10,7 +10,7 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 `/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения скачиваются
 только по клику на плейсхолдер и кэшируются на диске в `image_cache/`.
 
-Текущая версия — **LowRSS v0.5.1** (`APP_VERSION` в `config.py`); она отображается в
+Текущая версия — **LowRSS v0.6.0** (`APP_VERSION` в `config.py`); она отображается в
 подвале страниц `/`, `/settings`, `/article/<id>` и возвращается в `/health` и
 `/api/status`. CI (`.github/workflows/tests.yml`) гоняет тесты и проверку JS на push
 и pull request в `main` (Python 3.11).
@@ -27,9 +27,11 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 
 ```text
 config.py             APP_VERSION, настройки, User-Agent, источники, TTL кэша robots.txt,
+                      ARTICLE_REFRESH_TTL_DAYS, FETCH_MAX_RETRIES / FETCH_RETRY_DELAY,
                       параметры web, IMAGE_PROXY_URL / IMAGE_CACHE_DIR / IMAGE_TIMEOUT
 db.py                 схема SQLite, статьи, кэш robots.txt, журнал проблем, миграции
-fetch.py              загрузка RSS, conditional GET, кэш/ретраи robots.txt, статистика, --json
+fetch.py              загрузка RSS, conditional GET, обновление метаданных, ретраи,
+                      кэш/ретраи robots.txt, статистика, --json
 list.py               вывод последних сохранённых статей в терминал
 web.py                локальный HTTP-сервер, страницы и API (только стандартная библиотека)
 adapters/             адаптеры статей и комментариев: opennet.py, kodru.py, overclockers.py,
@@ -113,6 +115,11 @@ python3 web.py --host 0.0.0.0 --port 8765
 ## Возможности
 
 - Дедупликация статей по `(source_id, guid)` и fallback по `url` (уникальные индексы).
+- Обновление RSS-метаданных существующей статьи (`title`, `summary`, `published_at`,
+  `image_urls_json`) без сброса `content_html`, `comments_json` и `is_read`;
+  `metadata_updated_at` фиксирует время последнего обновления.
+- Ретраи сетевых ошибок RSS и статей: `FETCH_MAX_RETRIES = 2` (до 3 попыток) с паузой
+  `FETCH_RETRY_DELAY = 3.0`, окончательная ошибка пишется в `fetch_log`.
 - Лимит записей на запуск на источник: `fetch_limit` 0..50, 0 — пропуск источника.
 - Conditional GET для RSS (ETag/Last-Modified/304).
 - Кэш `robots.txt` в SQLite (TTL 48ч), до 3 попыток с паузой 4с, fallback на старый
@@ -133,6 +140,13 @@ python3 web.py --host 0.0.0.0 --port 8765
   `/static/*` и `/api/image/*` кэшируются с `Cache-Control: public, max-age=3600`.
 - Восстановление прокрутки ленты (`sessionStorage`) при возврате из статьи; в `list.py`
   непрочитанные статьи помечаются `[NEW]`.
+- Экспорт статьи для ИИ-агента: `GET /api/article/<id>/export?format=json|markdown`
+  (метаданные, очищенный текст, абсолютные URL картинок, реакции, загруженные
+  комментарии; Markdown-конвертация HTML); ссылки «Экспорт (JSON / Markdown)» в ленте
+  и на странице статьи.
+- Пометка «Данные могут быть устаревшими — обновить» на `/article/<id>`, если
+  `article_fetched_at` старше `ARTICLE_REFRESH_TTL_DAYS` (по умолчанию 7 дней);
+  автообновления в фоне нет.
 
 ## Веб-интерфейс
 
@@ -141,12 +155,13 @@ python3 web.py --host 0.0.0.0 --port 8765
 
 - статьи сверху вниз по `published_at DESC`;
 - дата/время в UTC, источник, заголовок ведёт на `/article/<id>`, ссылка «Оригинал ↗»
-  (`target="_blank"`, `rel="noopener noreferrer"`), краткий текст из `summary`;
+  (`target="_blank"`, `rel="noopener noreferrer"`), ссылка «Экспорт (JSON / Markdown)»,
+  краткий текст из `summary`;
 - `Комментарии: N` или `N/A`, неактивная кнопка-заглушка «Комментарии» в ленте;
 - бейдж «Новое» и метка непрочитанной карточки; кнопка «Отметить все прочитанными»;
 - строка сети в шапке (`/api/netstat` опрос раз в 2 секунды, при ошибке `Сеть: N/A`);
 - кнопка переключения темы, «Обновить», ссылка «Настройки источников» на `/settings`;
-- подвал с `LowRSS v0.5.1`.
+- подвал с `LowRSS v0.6.0`.
 
 Страница `/settings` показывает блок «Настройки источников»: для каждого источника поле
 лимита `0..50`, кнопку «Сохранить» и подсказку ставить `1` для проверки одного URL.
@@ -155,9 +170,12 @@ python3 web.py --host 0.0.0.0 --port 8765
 Страница `/article/<id>` при первом открытии скачивает HTML статьи (1 запрос, таймаут,
 User-Agent, проверка `robots.txt`), парсит адаптером по домену и сохраняет `content_text`,
 `content_html`, `image_urls_json`, `comments_count`, `reactions_json`, `article_fetched_at`.
-Повторное открытие берёт данные из БД без сетевого запроса. При открытии статья отмечается
+Повторное открытие берёт данные из БД без сетевого запроса. Если `article_fetched_at`
+старше `ARTICLE_REFRESH_TTL_DAYS` (по умолчанию 7 дней), рядом показывается пометка
+«Данные могут быть устаревшими — обновить»; фоновая загрузка не запускается.
+При открытии статья отмечается
 прочитанной (первый `read_at` сохраняется). Показываются заголовок, дата, текст,
-placeholder-картинки, «Оригинал ↗» и блок комментариев: `N/A` при `comments_count IS NULL`,
+placeholder-картинки, «Оригинал ↗», «Экспорт (JSON / Markdown)» и блок комментариев: `N/A` при `comments_count IS NULL`,
 кнопка «Загрузить комментарии» или уже сохранённый список. `POST /api/article/<id>/comments`
 скачивает HTML, вызывает `parse_comments()` и кэширует `comments_json` / `comments_fetched_at`;
 `POST /api/article/<id>/comments?force=1` перекачивает комментарии мимо кэша (кнопка
@@ -189,7 +207,7 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
-| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.5.1"}` |
+| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.6.0"}` |
 | GET | `/favicon.ico` | `204 No Content` (без 404 в логе) |
 | GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
@@ -203,12 +221,28 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | POST | `/api/sources/<id>/limit` | То же, что `PATCH /api/sources/<id>` (алиас) |
 | POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `?force=1` — перезагрузка; `200` JSON с `comments` |
 | POST | `/api/article/<id>/refresh` | Принудительно перекачать HTML статьи; `200` JSON, при ошибке `502` + `fetch_log` |
+| GET | `/api/article/<id>/export?format=json\|markdown` | Экспорт статьи для ИИ-агента; по умолчанию `markdown`, ошибка формата — `400` |
 | GET | `/api/image/<id>/<index>` | Изображение статьи из кэша или загрузка по клику; `404`/`400`/`502` JSON при ошибках |
 | POST | `/api/articles/read-all` | Отметить все статьи прочитанными |
 | GET | `/static/style.css`, `/static/app.js` | Локальная статика |
 
 `last_result` хранится в памяти процесса `web.py` и сбрасывается при перезапуске;
 история проблем остаётся в `fetch_log`.
+
+Экспорт `GET /api/article/<id>/export?format=json` возвращает JSON с полями `id`,
+`source`, `url`, `canonical_url`, `title`, `published_at`, `fetched_at`, `is_read`,
+`content_text` (при отсутствии берётся plain text из `content_html`), `image_urls`
+(абсолютные URL), `comments_count`, `reactions_json` (объект реакций) и `comments`
+(загруженные комментарии; иначе `[]`). `format=markdown` отдаёт `text/markdown;
+charset=utf-8`: заголовок, источник, дату, ссылку «Оригинал», текст из `content_html`
+(код в ```, списки, таблицы, цитаты, ссылки), абсолютные ссылки на изображения и блок
+комментариев. Экспорт не скачивает картинки и HTML статьи, не меняет `is_read`.
+Пример:
+
+```bash
+curl -s "http://127.0.0.1:8765/api/article/1/export?format=json" | python3 -m json.tool
+curl -s "http://127.0.0.1:8765/api/article/1/export?format=markdown"
+```
 
 ## Схема БД
 
@@ -242,6 +276,7 @@ CREATE TABLE articles (
     comments_json       TEXT,
     article_fetched_at  TEXT,
     comments_fetched_at TEXT,
+    metadata_updated_at TEXT,
     is_read             INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
     read_at             TEXT
 );
@@ -310,6 +345,10 @@ parse_comments(html, url) -> list[dict] | None  # None — комментари�
 
 - `User-Agent`: `NewsAggregator/1.0 (Debian 12; Python 3; +https://example.invalid/news-aggregator)`.
 - Таймаут одного HTTP-запроса: 20 секунд; не более 1 запроса в секунду на хост.
+- Ретраи RSS и статей: `FETCH_MAX_RETRIES = 2` (до 3 попыток) с паузой
+  `FETCH_RETRY_DELAY = 3.0` при сетевых ошибках; окончательная ошибка пишется в
+  `fetch_log` (`stage='rss'` или `stage='article'`) с числом попыток.
+- Политика устаревания: `ARTICLE_REFRESH_TTL_DAYS = 7` для `article_fetched_at`.
 - Редиректы обрабатываются вручную (до 5 переходов), каждый проходит лимит частоты.
 - `RobotsPolicy`: кэш `robots.txt` в `robots_cache` (TTL 48ч, `ROBOTS_CACHE_TTL`),
   до 3 попыток с паузой 4с (`ROBOTS_FETCH_RETRIES`, `ROBOTS_RETRY_DELAY`), проверка
@@ -345,21 +384,23 @@ python3 -m unittest -v test_fetch test_web test_adapters test_validator
 node --check static/app.js
 ```
 
-Сейчас это **74 теста**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
+Сейчас это **82 теста**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
 (`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag`/`last_modified`),
-дедупликацию, robots.txt (запрет, 404), свежий кэш, ретраи и fallback на старый кэш,
-запись в `fetch_log`. `test_web.py` поднимает настоящий `ThreadingHTTPServer` на
-`127.0.0.1:0` с временной БД, фейковым runner и HTTP-клиентом: `/`, `/settings`,
-`/health` (с `version`), `/api/status` (с `version`), `/article/<id>`, комментарии
-(включая `?force=1`), обновление статьи (`POST /api/article/<id>/refresh`, `502` + `fetch_log`),
+дедупликацию, обновление RSS-метаданных без сброса текста/комментариев/`is_read`,
+ретраи сетевых ошибок RSS, robots.txt (запрет, 404), свежий кэш, ретраи и fallback
+на старый кэш, запись в `fetch_log`. `test_web.py` поднимает настоящий
+`ThreadingHTTPServer` на `127.0.0.1:0` с временной БД, фейковым runner и HTTP-клиентом:
+`/`, `/settings`, `/health` (с `version`), `/api/status` (с `version`),
+`/article/<id>`, комментарии (включая `?force=1`), обновление статьи
+(`POST /api/article/<id>/refresh`, `502` + `fetch_log`), ретраи загрузки статьи,
+экспорт JSON/Markdown (`/api/article/<id>/export`), пометку устаревания,
 `/api/articles`, `/api/refresh` (202/409), `/api/log`, `/api/netstat`, read/unread,
 `/api/articles/read-all`, санитизацию HTML, TTY-логгер, тему, `/api/image/<id>/<index>`
 (кэш без сети, загрузка, прокси/fallback, `502` + `fetch_log` `stage='image'`, запрет
 чужих/внутренних URL), `Cache-Control`, `/favicon.ico` (204), `[NEW]` в `list.py`,
-версию `0.5.1` и миграцию `fetch_log`.
-`test_adapters.py` проверяет
-парсеры на фикстурах. `test_validator.py` проверяет валидатор адаптеров. Реальная сеть
-в тестах не используется.
+версию `0.6.0` и миграцию `fetch_log`/`metadata_updated_at`.
+`test_adapters.py` проверяет парсеры на фикстурах. `test_validator.py` проверяет
+валидатор адаптеров. Реальная сеть в тестах не используется.
 
 ## AI Disclosure
 
@@ -375,8 +416,11 @@ node --check static/app.js
 - У Kod.ru, Overclockers.ru и Shazoo.ru комментарии на сайте не парсятся (`N/A`).
 - Изображения скачиваются только по клику на плейсхолдер; SVG не поддерживается,
   а при повторном клике файл берётся из `image_cache/` без сети.
-- Существующие записи не обновляются при изменении заголовка/описания в RSS.
-- При ошибке RSS повторных попыток нет: источник пропускается, причина пишется в `fetch_log`.
+- Метаданные существующих статей обновляются из RSS, но полный текст/комментарии
+  остаются кэшированными до ручного обновления или истечения `ARTICLE_REFRESH_TTL_DAYS`.
+- При 304 Not Modified от RSS метаданные не перепроверяются (лента не изменилась);
+  при ошибке RSS/статьи делается до 3 попыток, затем источник/статья пропускается
+  с записью в `fetch_log`.
 - `last_result` живёт в памяти процесса `web.py` и обнуляется при перезапуске.
 - При `--host 0.0.0.0` у веб-интерфейса нет аутентификации — не публикуйте в недоверенную сеть.
 - Валидация `robots.txt` ориентирована на обычный UTF-8 `text/plain`; экзотические

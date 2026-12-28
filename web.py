@@ -17,20 +17,21 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Mapping
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import requests
 
 import adapters
-from adapters.dom import sanitize_html
+from adapters.dom import html_to_markdown, parse_html, sanitize_html, text_of
 import db
 import fetch as fetch_module
 from config import (
     APP_VERSION,
+    ARTICLE_REFRESH_TTL_DAYS,
     BASE_DIR,
     DEFAULT_DB,
     IMAGE_CACHE_DIR,
@@ -48,6 +49,7 @@ STATIC_DIR = BASE_DIR / "static"
 ARTICLE_PATH_RE = re.compile(r"^/article/(\d+)/?$")
 ARTICLE_COMMENTS_RE = re.compile(r"^/api/article/(\d+)/comments$")
 ARTICLE_REFRESH_RE = re.compile(r"^/api/article/(\d+)/refresh$")
+ARTICLE_EXPORT_RE = re.compile(r"^/api/article/(\d+)/export$")
 IMAGE_PATH_RE = re.compile(r"^/api/image/(\d+)/(\d+)$")
 SOURCE_PATH_RE = re.compile(r"^/api/sources/(\d+)$")
 SOURCE_LIMIT_POST_RE = re.compile(r"^/api/sources/(\d+)/limit$")
@@ -274,6 +276,9 @@ class RefreshManager:
                         f"новых {int(item.get('new', 0))}, "
                         f"пропущено {int(item.get('skipped', 0))}"
                     )
+                    updated = int(item.get("updated", 0) or 0)
+                    if updated:
+                        self._emit(f"[RSS] {source}: обновлено {updated} записей")
                 else:
                     self._emit(
                         f"[RSS] {source}: ошибка {item.get('error', '?')}"
@@ -291,6 +296,7 @@ class RefreshManager:
             self._emit(
                 "[REFRESH] POST /api/refresh: финиш — "
                 f"новых {int(record.get('new', 0))}, "
+                f"обновлено {int(record.get('updated', 0) or 0)}, "
                 f"пропущено {int(record.get('skipped', 0))}, "
                 f"{float(duration or 0):.2f} с"
             )
@@ -544,6 +550,7 @@ class ArticleService:
         return row
 
     def _fetch_html(self, row: Mapping[str, Any]) -> tuple[str, int]:
+        article_id = int(row["id"])
         if self.client_factory is not None:
             client = self.client_factory()
         else:
@@ -561,19 +568,25 @@ class ArticleService:
             finally:
                 conn.close()
             if not decision.allowed:
-                raise ArticleFetchError(
-                    decision.error or "доступ запрещён robots.txt"
-                )
+                message = decision.error or "доступ запрещён robots.txt"
+                self._log_article_error(row, article_id, message)
+                raise ArticleFetchError(message)
             try:
-                response = client.get(str(row["url"]))
-            except fetch_module.FetchError as exc:
-                raise ArticleFetchError(str(exc)) from exc
-            if response.status_code != 200:
-                raise ArticleFetchError(f"HTTP {response.status_code}")
-            if len(response.content) > MAX_ARTICLE_BYTES:
-                raise ArticleFetchError(
-                    f"HTML статьи больше {MAX_ARTICLE_BYTES} байт"
+                response = fetch_module.request_with_retries(
+                    client, str(row["url"]), sleep=self._sleep
                 )
+            except fetch_module.FetchError as exc:
+                message = str(exc)
+                self._log_article_error(row, article_id, message)
+                raise ArticleFetchError(message) from exc
+            if response.status_code != 200:
+                message = f"HTTP {response.status_code}"
+                self._log_article_error(row, article_id, message)
+                raise ArticleFetchError(message)
+            if len(response.content) > MAX_ARTICLE_BYTES:
+                message = f"HTML статьи больше {MAX_ARTICLE_BYTES} байт"
+                self._log_article_error(row, article_id, message)
+                raise ArticleFetchError(message)
             return decode_html(response.content, response.headers), len(response.content)
         finally:
             client.close()
@@ -677,7 +690,6 @@ class ArticleService:
             html_text, downloaded_bytes = self._fetch_html(row)
         except ArticleFetchError as exc:
             self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
-            self._log_article_error(row, article_id, str(exc))
             raise
         adapter = adapters.get_adapter(str(row["url"]))
         try:
@@ -1082,6 +1094,166 @@ def _safe_href(value: Any) -> str:
     return "#"
 
 
+def _absolute_http_url(base_url: str, value: Any) -> str | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    absolute = urljoin(base_url, raw) if base_url else raw
+    parsed = urlparse(absolute)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return absolute
+    return None
+
+
+def _article_image_urls(row: Mapping[str, Any]) -> list[str]:
+    base_url = str(row.get("url") or "")
+    images: list[str] = []
+    for item in _json_list(row.get("image_urls_json")):
+        if not isinstance(item, str):
+            continue
+        absolute = _absolute_http_url(base_url, item)
+        if absolute and absolute not in images:
+            images.append(absolute)
+    return images
+
+
+def _article_plain_text(row: Mapping[str, Any]) -> str:
+    content_text = str(row.get("content_text") or "").strip()
+    if content_text:
+        return content_text
+    content_html = str(row.get("content_html") or "").strip()
+    if content_html:
+        plain = text_of(parse_html(content_html))
+        if plain.strip():
+            return plain
+    return str(row.get("summary") or "").strip()
+
+
+def _article_comments(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    if not row.get("comments_fetched_at") and not row.get("comments_json"):
+        return []
+    return [
+        dict(item) for item in _json_list(row.get("comments_json"))
+        if isinstance(item, Mapping)
+    ]
+
+
+def build_article_export(row: Mapping[str, Any]) -> dict[str, Any]:
+    url = str(row.get("url") or "")
+    return {
+        "id": int(row["id"]),
+        "source": row.get("source_name"),
+        "url": url,
+        "canonical_url": url,
+        "title": row.get("title"),
+        "published_at": row.get("published_at"),
+        "fetched_at": row.get("fetched_at"),
+        "is_read": int(row.get("is_read") or 0),
+        "content_text": _article_plain_text(row),
+        "image_urls": _article_image_urls(row),
+        "comments_count": row.get("comments_count"),
+        "reactions_json": _json_dict(row.get("reactions_json")),
+        "comments": _article_comments(row),
+    }
+
+
+def build_article_markdown(row: Mapping[str, Any]) -> str:
+    title = _json_ws(row.get("title")) or "Без заголовка"
+    url = str(row.get("url") or "").strip()
+    source = _json_ws(row.get("source_name"))
+    date_label = format_display_date(row.get("published_at") or row.get("fetched_at"))
+    reactions = _json_dict(row.get("reactions_json"))
+
+    lines: list[str] = [f"# {title}", ""]
+    if source:
+        lines.append(f"- **Источник:** {source}")
+    lines.append(f"- **Дата:** {date_label}")
+    if url:
+        lines.append(f"- **Оригинал:** [Оригинал]({url})")
+    if reactions:
+        plus = int(reactions.get("plus", 0) or 0)
+        minus = int(reactions.get("minus", 0) or 0)
+        score = int(reactions.get("score", plus - minus) or 0)
+        lines.append(f"- **Оценки:** +{plus} / −{minus} (итог {score:+d})")
+
+    content_html = str(row.get("content_html") or "").strip()
+    body = html_to_markdown(content_html, url) if content_html else ""
+    if not body:
+        content_text = str(row.get("content_text") or "").strip()
+        if content_text:
+            body = content_text
+    if not body:
+        body = str(row.get("summary") or "").strip()
+    if body:
+        lines.extend(["", body])
+
+    images = _article_image_urls(row)
+    if images:
+        lines.extend(["", "## Изображения", ""])
+        for index, image in enumerate(images, start=1):
+            lines.append(f"![Изображение {index}]({image})")
+
+    comments = _article_comments(row)
+    if comments:
+        lines.extend(["", f"## Комментарии ({len(comments)})"])
+        for comment in comments:
+            author = _json_ws(comment.get("author")) or "Аноним"
+            published = format_display_date(comment.get("published_at"))
+            lines.extend(["", f"### {author} — {published}"])
+            rating = comment.get("rating")
+            if isinstance(rating, Mapping):
+                plus = int(rating.get("plus", 0) or 0)
+                minus = int(rating.get("minus", 0) or 0)
+                score = int(rating.get("score", plus - minus) or 0)
+                lines.append(f"Оценка: +{plus} / −{minus} (итог {score:+d})")
+                lines.append("")
+            text = str(comment.get("text") or "").strip()
+            if text:
+                lines.append(text)
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _json_ws(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()
+
+
+def article_is_stale(
+    row: Mapping[str, Any],
+    *,
+    now: datetime | None = None,
+    ttl_days: int = ARTICLE_REFRESH_TTL_DAYS,
+) -> bool:
+    raw = row.get("article_fetched_at")
+    if not raw:
+        return False
+    try:
+        fetched = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    if fetched.tzinfo is None:
+        fetched = fetched.replace(tzinfo=timezone.utc)
+    else:
+        fetched = fetched.astimezone(timezone.utc)
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    return moment - fetched > timedelta(days=ttl_days)
+
+
+def _export_links_html(article_id: int) -> str:
+    base = f"/api/article/{int(article_id)}/export"
+    return (
+        '<span class="export-links">Экспорт ('
+        f'<a class="export-link" href="{base}?format=json" '
+        'target="_blank" rel="noopener noreferrer">JSON</a> / '
+        f'<a class="export-link" href="{base}?format=markdown" '
+        'target="_blank" rel="noopener noreferrer">Markdown</a>)</span>'
+    )
+
+
 def _card_html(article: dict[str, Any]) -> str:
     title = html.escape(str(article["title"]), quote=True)
     href = html.escape(_safe_href(article["url"]), quote=True)
@@ -1109,6 +1281,7 @@ def _card_html(article: dict[str, Any]) -> str:
           <div class="news-title-row">
             <h2 class="news-title"><a href="/article/{int(article['id'])}">{title}</a></h2>
             <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
+            {_export_links_html(int(article['id']))}
           </div>{summary_html}
           <div class="news-actions">
             <span class="comments-count">Комментарии: {html.escape(comments_label)}</span>
@@ -1138,6 +1311,7 @@ def describe_last_result(result: dict[str, Any] | None) -> str:
 
     parts = [
         f"Последний запуск: новых {int(result.get('new', 0))}, "
+        f"обновлено {int(result.get('updated', 0) or 0)}, "
         f"пропущено {int(result.get('skipped', 0))}"
     ]
     failures = result.get("failures") or []
@@ -1467,6 +1641,12 @@ def render_article_page(
         if row.get("article_fetched_at")
         else "Полный текст ещё не загружался."
     )
+    stale_note = (
+        '<span class="article-stale-note">'
+        "Данные могут быть устаревшими — обновить</span>"
+        if article_is_stale(row)
+        else ""
+    )
 
     return f"""<!doctype html>
 <html lang="ru">
@@ -1505,8 +1685,10 @@ def render_article_page(
       <p class="article-original">
         <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
         <a class="comments-link" href="#comments">К комментариям</a>
+        {_export_links_html(article_id)}
         <button id="refresh-article-btn" class="secondary-button" type="button" data-article-id="{article_id}">Обновить статью</button>
         <span class="article-loaded-note">{loaded_note}</span>
+        {stale_note}
         <span id="article-refresh-status" class="article-refresh-status" role="status"></span>
       </p>
       {error_html}
@@ -1821,6 +2003,36 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 return
             self.server.logger.status(format_netstat_status(data))
             self._send_json(200, data)
+            return
+
+        export_match = ARTICLE_EXPORT_RE.match(path)
+        if export_match:
+            article_id = int(export_match.group(1))
+            format_values = parse_qs(parsed.query).get("format", [])
+            export_format = (
+                format_values[0].strip().lower() if format_values else "markdown"
+            )
+            if export_format not in ("json", "markdown"):
+                self._send_json(
+                    400,
+                    {
+                        "error": "format должен быть markdown или json",
+                        "article_id": article_id,
+                    },
+                )
+                return
+            try:
+                row = self.server.articles.get_row(article_id)
+            except ArticleNotFound:
+                self._send_json(
+                    404, {"error": "not found", "article_id": article_id}
+                )
+                return
+            if export_format == "json":
+                self._send_json(200, build_article_export(row))
+                return
+            body = build_article_markdown(row).encode("utf-8")
+            self._send_bytes(200, body, "text/markdown; charset=utf-8")
             return
 
         article_match = ARTICLE_PATH_RE.match(path)

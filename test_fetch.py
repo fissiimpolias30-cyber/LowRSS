@@ -219,6 +219,163 @@ class FetchSmokeTest(unittest.TestCase):
         cache_row = db.get_robots_cache(self.conn, ROBOTS_URL)
         self.assertIsNotNone(cache_row)
 
+    def test_existing_article_metadata_updated_without_resetting_content(self) -> None:
+        entries = [make_entry(i) for i in range(1, 4)]
+        first, _ = self.fetch(entries)
+        self.assertEqual(first.new, 3)
+
+        self.conn.execute(
+            """
+            UPDATE articles
+            SET content_text = ?, content_html = ?, comments_json = ?,
+                comments_fetched_at = ?, article_fetched_at = ?,
+                is_read = 1, read_at = ?
+            WHERE guid = 'guid-1'
+            """,
+            (
+                "Полный текст.",
+                "<p>Полный текст.</p>",
+                '[{"author": "Алиса", "text": "Комментарий"}]',
+                "2026-12-25T10:00:00+00:00",
+                "2026-12-25T10:05:00+00:00",
+                "2026-12-25T10:06:00+00:00",
+            ),
+        )
+        self.conn.commit()
+        before = self.conn.execute(
+            "SELECT fetched_at, metadata_updated_at FROM articles WHERE guid = 'guid-1'"
+        ).fetchone()
+
+        changed = [make_entry(i) for i in range(1, 4)]
+        changed[0]["title"] = "Новость 1 (обновлено)"
+        changed[0]["summary"] = "<p>Новое описание.</p>"
+        changed[0]["pubDate"] = "Fri, 25 Dec 2026 13:00:00 GMT"
+        changed[0]["enclosure"] = "https://example.test/files/new-cover.png"
+        routes = {
+            ROBOTS_URL: (200, ROBOTS_ALLOW, {"Content-Type": "text/plain"}),
+            FEED_URL: (
+                200,
+                make_rss(changed),
+                {"Content-Type": "application/rss+xml"},
+            ),
+        }
+        client = FakeClient(routes)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            stats = run_fetch(self.conn, client=client, verbose=True)
+
+        self.assertEqual((stats.received, stats.new, stats.updated, stats.skipped), (3, 0, 1, 2))
+        self.assertIn("[RSS] Test Source: обновлено 1 записей", out.getvalue())
+        self.assertEqual(stats.to_dict()["updated"], 1)
+
+        row = self.conn.execute(
+            "SELECT * FROM articles WHERE guid = 'guid-1'"
+        ).fetchone()
+        self.assertEqual(row["title"], "Новость 1 (обновлено)")
+        self.assertEqual(row["summary"], "Новое описание.")
+        self.assertEqual(row["published_at"], "2026-12-25T13:00:00+00:00")
+        self.assertEqual(
+            json.loads(row["image_urls_json"]),
+            ["https://example.test/files/new-cover.png"],
+        )
+        self.assertEqual(row["fetched_at"], before["fetched_at"])
+        self.assertIsNotNone(row["metadata_updated_at"])
+        # Текст, комментарии и статус прочтения не сбрасываются.
+        self.assertEqual(row["content_text"], "Полный текст.")
+        self.assertEqual(row["content_html"], "<p>Полный текст.</p>")
+        self.assertEqual(
+            json.loads(row["comments_json"]),
+            [{"author": "Алиса", "text": "Комментарий"}],
+        )
+        self.assertEqual(row["comments_fetched_at"], "2026-12-25T10:00:00+00:00")
+        self.assertEqual(row["article_fetched_at"], "2026-12-25T10:05:00+00:00")
+        self.assertEqual(row["is_read"], 1)
+        self.assertEqual(row["read_at"], "2026-12-25T10:06:00+00:00")
+
+        # Повторный запуск без изменений ничего не обновляет.
+        second, _ = self.fetch(changed)
+        self.assertEqual((second.new, second.updated, second.skipped), (0, 0, 3))
+
+    def test_rss_network_error_is_retried_then_succeeds(self) -> None:
+        class FlakyClient(FakeClient):
+            def __init__(self, routes: dict[str, Any], failures: int) -> None:
+                super().__init__(routes)
+                self.failures = failures
+
+            def get(self, url: str, **kwargs: Any) -> FakeResponse:
+                if url == FEED_URL and self.failures > 0:
+                    self.calls.append(url)
+                    self.request_headers.append(dict(kwargs.get("headers") or {}))
+                    self.failures -= 1
+                    raise FetchError("сетевая ошибка: Read timed out")
+                return super().get(url, **kwargs)
+
+        routes = {
+            ROBOTS_URL: (200, ROBOTS_ALLOW, {"Content-Type": "text/plain"}),
+            FEED_URL: (
+                200,
+                make_rss([make_entry(1)]),
+                {"Content-Type": "application/rss+xml"},
+            ),
+        }
+        client = FlakyClient(routes, failures=2)
+        sleeps: list[float] = []
+        with redirect_stdout(io.StringIO()):
+            stats = run_fetch(
+                self.conn,
+                client=client,
+                sleep=sleeps.append,
+                verbose=False,
+            )
+
+        self.assertEqual(stats.new, 1)
+        self.assertEqual(stats.feeds_failed, 0)
+        self.assertEqual(
+            client.calls, [ROBOTS_URL, FEED_URL, FEED_URL, FEED_URL]
+        )
+        self.assertEqual(sleeps, [3.0, 3.0])
+        self.assertEqual(db.get_fetch_log(self.conn), [])
+
+    def test_rss_network_error_retries_exhausted_are_logged(self) -> None:
+        class AlwaysFailingClient(FakeClient):
+            def get(self, url: str, **kwargs: Any) -> FakeResponse:
+                if url == FEED_URL:
+                    self.calls.append(url)
+                    self.request_headers.append(dict(kwargs.get("headers") or {}))
+                    raise FetchError("сетевая ошибка: Connection reset")
+                return super().get(url, **kwargs)
+
+        routes = {
+            ROBOTS_URL: (200, ROBOTS_ALLOW, {"Content-Type": "text/plain"}),
+            FEED_URL: (
+                200,
+                make_rss([make_entry(1)]),
+                {"Content-Type": "application/rss+xml"},
+            ),
+        }
+        client = AlwaysFailingClient(routes)
+        sleeps: list[float] = []
+        with redirect_stdout(io.StringIO()):
+            stats = run_fetch(
+                self.conn,
+                client=client,
+                sleep=sleeps.append,
+                verbose=False,
+            )
+
+        self.assertEqual(stats.new, 0)
+        self.assertEqual(stats.feeds_failed, 1)
+        self.assertEqual(
+            client.calls, [ROBOTS_URL, FEED_URL, FEED_URL, FEED_URL]
+        )
+        self.assertEqual(sleeps, [3.0, 3.0])
+        self.assertEqual(stats.failures[0].stage, "rss")
+        self.assertIn("Connection reset", stats.failures[0].error)
+        self.assertIn("попыток: 3", stats.failures[0].error)
+        log = db.get_fetch_log(self.conn)[0]
+        self.assertEqual(log["stage"], "rss")
+        self.assertIn("попыток: 3", log["error"])
+
     def test_avg_speed_is_present_in_json_result(self) -> None:
         entries = [make_entry(1)]
         routes = {

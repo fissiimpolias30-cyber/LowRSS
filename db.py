@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS articles (
     comments_json    TEXT,
     article_fetched_at  TEXT,
     comments_fetched_at TEXT,
+    metadata_updated_at TEXT,
     is_read          INTEGER NOT NULL DEFAULT 0,
     read_at          TEXT
 );
@@ -101,6 +102,7 @@ _ARTICLE_MIGRATION_COLUMNS = (
     ("comments_json", "TEXT"),
     ("article_fetched_at", "TEXT"),
     ("comments_fetched_at", "TEXT"),
+    ("metadata_updated_at", "TEXT"),
     ("content_html", "TEXT"),
     ("is_read", "INTEGER NOT NULL DEFAULT 0"),
     ("read_at", "TEXT"),
@@ -252,6 +254,25 @@ def article_exists(
     return row is not None
 
 
+def get_article_by_identity(
+    conn: sqlite3.Connection, source_id: int, guid: str, url: str
+) -> dict[str, object] | None:
+    """Находит существующую статью по (source_id, guid) или fallback-URL."""
+    row = conn.execute(
+        """
+        SELECT
+            id, source_id, guid, url, title, summary, published_at,
+            fetched_at, image_urls_json, metadata_updated_at
+        FROM articles
+        WHERE (source_id = ? AND guid = ?) OR url = ?
+        ORDER BY CASE WHEN source_id = ? AND guid = ? THEN 0 ELSE 1 END, id
+        LIMIT 1
+        """,
+        (source_id, guid, url, source_id, guid),
+    ).fetchone()
+    return dict(row) if row is not None else None
+
+
 def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> bool:
     """Вставляет статью. False означает, что сработал уникальный индекс."""
     try:
@@ -260,12 +281,12 @@ def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> b
                 """
                 INSERT INTO articles (
                     source_id, guid, url, title, summary, published_at,
-                    fetched_at, content_text, image_urls_json,
-                    comments_count, reactions_json
+                    fetched_at, metadata_updated_at, content_text,
+                    image_urls_json, comments_count, reactions_json
                 ) VALUES (
                     :source_id, :guid, :url, :title, :summary, :published_at,
-                    :fetched_at, :content_text, :image_urls_json,
-                    :comments_count, :reactions_json
+                    :fetched_at, :fetched_at, :content_text,
+                    :image_urls_json, :comments_count, :reactions_json
                 )
                 """,
                 article,
@@ -273,6 +294,39 @@ def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> b
         return True
     except sqlite3.IntegrityError:
         return False
+
+
+def update_article_metadata(
+    conn: sqlite3.Connection,
+    article_id: int,
+    *,
+    title: str,
+    summary: str | None,
+    published_at: str | None,
+    image_urls_json: str,
+    metadata_updated_at: str,
+) -> None:
+    """Обновляет только RSS-метаданные, не трогая текст, комментарии и is_read."""
+    with conn:
+        conn.execute(
+            """
+            UPDATE articles
+            SET title = ?,
+                summary = ?,
+                published_at = ?,
+                image_urls_json = ?,
+                metadata_updated_at = ?
+            WHERE id = ?
+            """,
+            (
+                title,
+                summary,
+                published_at,
+                image_urls_json,
+                metadata_updated_at,
+                article_id,
+            ),
+        )
 
 
 def get_robots_cache(
@@ -379,6 +433,7 @@ def get_article(conn: sqlite3.Connection, article_id: int) -> dict[str, object] 
             a.summary,
             a.published_at,
             a.fetched_at,
+            a.metadata_updated_at,
             a.content_text,
             a.content_html,
             a.image_urls_json,

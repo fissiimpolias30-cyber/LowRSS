@@ -82,6 +82,8 @@
     let text =
       "Последний запуск: новых " +
       result.new +
+      ", обновлено " +
+      (result.updated || 0) +
       ", пропущено " +
       (result.skipped || 0);
 
@@ -202,8 +204,26 @@
     original.target = "_blank";
     original.rel = "noopener noreferrer";
 
+    const exportLinks = makeElement("span", "export-links");
+    exportLinks.appendChild(document.createTextNode("Экспорт ("));
+    const exportBase =
+      "/api/article/" + encodeURIComponent(String(article.id)) + "/export";
+    const jsonLink = makeElement("a", "export-link", "JSON");
+    jsonLink.href = exportBase + "?format=json";
+    jsonLink.target = "_blank";
+    jsonLink.rel = "noopener noreferrer";
+    const markdownLink = makeElement("a", "export-link", "Markdown");
+    markdownLink.href = exportBase + "?format=markdown";
+    markdownLink.target = "_blank";
+    markdownLink.rel = "noopener noreferrer";
+    exportLinks.appendChild(jsonLink);
+    exportLinks.appendChild(document.createTextNode(" / "));
+    exportLinks.appendChild(markdownLink);
+    exportLinks.appendChild(document.createTextNode(")"));
+
     titleRow.appendChild(title);
     titleRow.appendChild(original);
+    titleRow.appendChild(exportLinks);
 
     main.appendChild(meta);
     main.appendChild(titleRow);

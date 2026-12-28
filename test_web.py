@@ -12,7 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -20,7 +20,7 @@ from urllib.parse import quote
 import config
 import db
 import list as list_module
-from fetch import HttpResponse
+from fetch import FetchError, HttpResponse
 from web import (
     NetStatMonitor,
     RefreshManager,
@@ -55,7 +55,12 @@ class FakeArticleClient:
 
     def __init__(
         self,
-        routes: dict[str, tuple[int, bytes, dict[str, str]] | Exception],
+        routes: dict[
+            str,
+            tuple[int, bytes, dict[str, str]]
+            | Exception
+            | list[tuple[int, bytes, dict[str, str]] | Exception],
+        ],
         calls: list[str],
     ) -> None:
         self.routes = routes
@@ -66,9 +71,13 @@ class FakeArticleClient:
         route = self.routes.get(url)
         if route is None:
             return HttpResponse(url, 404, b"", {})
-        if isinstance(route, Exception):
-            raise route
-        status, body, headers = route
+        if isinstance(route, list):
+            outcome = route.pop(0) if len(route) > 1 else route[0]
+        else:
+            outcome = route
+        if isinstance(outcome, Exception):
+            raise outcome
+        status, body, headers = outcome
         return HttpResponse(url, status, body, headers)
 
     def close(self) -> None:
@@ -182,10 +191,9 @@ class WebSmokeTest(unittest.TestCase):
             "auto",
             clock=lambda: self.netstat_now,
         )
-        self.article_routes: dict[
-            str, tuple[int, bytes, dict[str, str]] | Exception
-        ] = {}
+        self.article_routes: dict[str, Any] = {}
         self.article_calls: list[str] = []
+        self.article_sleeps: list[float] = []
         self.image_routes: dict[
             str, tuple[int, bytes, dict[str, str]] | Exception
         ] = {}
@@ -219,7 +227,7 @@ class WebSmokeTest(unittest.TestCase):
             article_client_factory=lambda: FakeArticleClient(
                 self.article_routes, self.article_calls
             ),
-            article_sleep=lambda _delay: None,
+            article_sleep=lambda delay: self.article_sleeps.append(delay),
             image_cache_dir=self.image_cache_dir,
             image_proxy_url="",
             image_fetcher=fake_image_fetcher,
@@ -661,6 +669,294 @@ class WebSmokeTest(unittest.TestCase):
         saved = json.loads(row["comments_json"])
         self.assertEqual(saved[0]["author"], "new_comment_author")
 
+    def test_article_fetch_retries_network_error(self) -> None:
+        article_id = self._insert_opennet_article()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+        html = (FIXTURES / "opennet_article.html").read_bytes()
+        self.article_routes[article_url] = [
+            FetchError("сетевая ошибка: Read timed out"),
+            FetchError("сетевая ошибка: Read timed out"),
+            (200, html, {"Content-Type": "text/html; charset=utf-8"}),
+        ]
+
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        self.assertIn(
+            "Проект VioletOS развивает открытую мобильную платформу",
+            body.decode("utf-8"),
+        )
+        self.assertEqual(
+            self.article_calls, [article_url, article_url, article_url]
+        )
+        self.assertEqual(self.article_sleeps, [3.0, 3.0])
+
+    def test_article_fetch_network_error_logs_stage_article(self) -> None:
+        article_id = self._insert_opennet_article()
+        article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"
+        self.article_routes[article_url] = FetchError(
+            "сетевая ошибка: Connection reset"
+        )
+
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        self.assertIn("Не удалось загрузить полный текст", body.decode("utf-8"))
+        self.assertEqual(
+            self.article_calls, [article_url, article_url, article_url]
+        )
+        self.assertEqual(self.article_sleeps, [3.0, 3.0])
+
+        conn = db.connect(self.db_path)
+        try:
+            rows = db.get_fetch_log(conn, 10)
+        finally:
+            conn.close()
+        self.assertTrue(
+            any(
+                item["stage"] == "article"
+                and f"#{article_id}" in str(item["error"])
+                and "попыток: 3" in str(item["error"])
+                for item in rows
+            )
+        )
+
+    def test_article_export_json(self) -> None:
+        article_url = "https://example.test/news/export-json"
+        article_id = self._insert_cached_article(
+            guid="export-json",
+            title="Статья для экспорта JSON",
+            content_text="",
+            content_html=(
+                "<p>Текст <strong>статьи</strong>.</p>"
+                '<img src="/img/pic.png" alt="Картинка">'
+            ),
+            url=article_url,
+        )
+        conn = db.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE articles
+                    SET image_urls_json = ?, reactions_json = ?,
+                        comments_count = ?, is_read = 1
+                    WHERE id = ?
+                    """,
+                    (
+                        json.dumps(["/img/pic.png"], ensure_ascii=False),
+                        json.dumps(
+                            {"plus": 5, "minus": 2, "score": 3},
+                            ensure_ascii=False,
+                        ),
+                        2,
+                        article_id,
+                    ),
+                )
+            db.save_article_comments(
+                conn,
+                article_id,
+                comments_json=json.dumps(
+                    [
+                        {
+                            "author": "Алиса",
+                            "text": "Первый комментарий",
+                            "published_at": "2026-12-26T10:00:00+00:00",
+                            "rating": {"plus": 1, "minus": 0, "score": 1},
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                comments_fetched_at="2026-12-26T10:01:00+00:00",
+                comments_count=2,
+            )
+        finally:
+            conn.close()
+
+        status, headers, body = self.request(
+            "GET", f"/api/article/{article_id}/export?format=json"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(data["id"], article_id)
+        self.assertEqual(data["source"], "Тест Источник")
+        self.assertEqual(data["url"], article_url)
+        self.assertEqual(data["canonical_url"], article_url)
+        self.assertEqual(data["title"], "Статья для экспорта JSON")
+        self.assertEqual(data["published_at"], "2026-12-26T09:00:00+00:00")
+        self.assertEqual(data["fetched_at"], "2026-12-26T09:01:00+00:00")
+        self.assertEqual(data["is_read"], 1)
+        self.assertEqual(data["content_text"], "Текст статьи.")
+        self.assertEqual(
+            data["image_urls"], ["https://example.test/img/pic.png"]
+        )
+        self.assertEqual(data["comments_count"], 2)
+        self.assertEqual(
+            data["reactions_json"], {"plus": 5, "minus": 2, "score": 3}
+        )
+        self.assertEqual(len(data["comments"]), 1)
+        self.assertEqual(data["comments"][0]["author"], "Алиса")
+        self.assertEqual(
+            data["comments"][0]["text"], "Первый комментарий"
+        )
+
+        self.assertEqual(self.article_calls, [])
+
+        status, _headers, _body = self.request(
+            "GET", f"/api/article/{article_id}/export?format=xml"
+        )
+        self.assertEqual(status, 400)
+        status, _headers, _body = self.request(
+            "GET", "/api/article/999999/export?format=json"
+        )
+        self.assertEqual(status, 404)
+
+    def test_article_export_markdown(self) -> None:
+        article_url = "https://example.test/news/export-md"
+        rich_html = (
+            "<h2>Подзаголовок</h2>"
+            "<p>Вступление со <strong>смыслом</strong> и "
+            '<a href="/other">ссылкой</a>.</p>'
+            "<pre><code>def f(x):\n    return x &lt; 2</code></pre>"
+            "<ul><li>Первый пункт</li><li>Второй пункт</li></ul>"
+            "<ol><li>Шаг один</li></ol>"
+            "<blockquote><p>Цитата из источника.</p></blockquote>"
+            "<table><thead><tr><th>Схема</th><th>Значение</th></tr></thead>"
+            "<tbody><tr><td>A</td><td>1</td></tr></tbody></table>"
+            '<img src="/img/export.jpg" alt="Фото">'
+            '<script>alert("xss")</script>'
+        )
+        article_id = self._insert_cached_article(
+            guid="export-md",
+            title="Статья для Markdown",
+            content_text="Вступление со смыслом.",
+            content_html=rich_html,
+            url=article_url,
+        )
+        conn = db.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    """
+                    UPDATE articles
+                    SET image_urls_json = ?, reactions_json = ?,
+                        comments_count = 1
+                    WHERE id = ?
+                    """,
+                    (
+                        json.dumps(
+                            ["/img/photo.jpg", "https://cdn.example.test/abs.png"],
+                            ensure_ascii=False,
+                        ),
+                        json.dumps({"plus": 4, "minus": 1, "score": 3}),
+                        article_id,
+                    ),
+                )
+            db.save_article_comments(
+                conn,
+                article_id,
+                comments_json=json.dumps(
+                    [
+                        {
+                            "author": "Алиса",
+                            "text": "Первый комментарий",
+                            "published_at": "2026-12-26T10:00:00+00:00",
+                        }
+                    ],
+                    ensure_ascii=False,
+                ),
+                comments_fetched_at="2026-12-26T10:01:00+00:00",
+                comments_count=1,
+            )
+        finally:
+            conn.close()
+
+        status, headers, body = self.request(
+            "GET", f"/api/article/{article_id}/export?format=markdown"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "text/markdown; charset=utf-8"
+        )
+        text = body.decode("utf-8")
+        self.assertIn("# Статья для Markdown", text)
+        self.assertIn("- **Источник:** Тест Источник", text)
+        self.assertIn(f"- **Оригинал:** [Оригинал]({article_url})", text)
+        self.assertIn("## Подзаголовок", text)
+        self.assertIn("**смыслом**", text)
+        self.assertIn("[ссылкой](https://example.test/other)", text)
+        self.assertIn("```\ndef f(x):\n    return x < 2\n```", text)
+        self.assertIn("- Первый пункт", text)
+        self.assertIn("1. Шаг один", text)
+        self.assertIn("> Цитата из источника.", text)
+        self.assertIn("| Схема | Значение |", text)
+        self.assertIn("| A | 1 |", text)
+        self.assertIn("![Фото](https://example.test/img/export.jpg)", text)
+        self.assertIn("## Изображения", text)
+        self.assertIn(
+            "![Изображение 1](https://example.test/img/photo.jpg)", text
+        )
+        self.assertIn(
+            "![Изображение 2](https://cdn.example.test/abs.png)", text
+        )
+        self.assertIn("## Комментарии (1)", text)
+        self.assertIn("### Алиса", text)
+        self.assertIn("Первый комментарий", text)
+        self.assertNotIn("alert(\"xss\")", text)
+        self.assertNotIn("<p>", text)
+        self.assertNotIn("<table>", text)
+        self.assertEqual(self.article_calls, [])
+
+    def test_index_and_article_export_links_and_stale_note(self) -> None:
+        status, _headers, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        index_text = body.decode("utf-8")
+        self.assertIn("Экспорт (", index_text)
+        self.assertIn("/export?format=json", index_text)
+        self.assertIn("/export?format=markdown", index_text)
+
+        fresh_id = self._insert_cached_article(
+            guid="fresh-export-links",
+            title="Свежая статья",
+            content_text="Текст.",
+            content_html="<p>Текст.</p>",
+            url="https://example.test/news/fresh-export-links",
+        )
+        status, _headers, body = self.request("GET", f"/article/{fresh_id}")
+        self.assertEqual(status, 200)
+        fresh_text = body.decode("utf-8")
+        self.assertIn("Экспорт (", fresh_text)
+        self.assertIn("/export?format=json", fresh_text)
+        self.assertIn("/export?format=markdown", fresh_text)
+        self.assertNotIn("Данные могут быть устаревшими", fresh_text)
+
+        stale_id = self._insert_cached_article(
+            guid="stale-article",
+            title="Устаревшая статья",
+            content_text="Текст.",
+            content_html="<p>Текст.</p>",
+            url="https://example.test/news/stale-article",
+        )
+        old_time = (
+            datetime.now(timezone.utc) - timedelta(days=8)
+        ).isoformat(timespec="seconds")
+        conn = db.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE articles SET article_fetched_at = ? WHERE id = ?",
+                    (old_time, stale_id),
+                )
+        finally:
+            conn.close()
+        status, _headers, body = self.request("GET", f"/article/{stale_id}")
+        self.assertEqual(status, 200)
+        stale_text = body.decode("utf-8")
+        self.assertIn(
+            "Данные могут быть устаревшими — обновить", stale_text
+        )
+
     def test_article_and_comments_return_404_for_unknown_id(self) -> None:
         status, _headers, _body = self.request("GET", "/article/999999")
         self.assertEqual(status, 404)
@@ -924,7 +1220,9 @@ class WebSmokeTest(unittest.TestCase):
                 image_urls_json="[]",
                 comments_count=0,
                 reactions_json="{}",
-                article_fetched_at="2026-12-26T09:02:00+00:00",
+                article_fetched_at=datetime.now(timezone.utc).isoformat(
+                    timespec="seconds"
+                ),
             )
         finally:
             conn.close()
@@ -1302,15 +1600,15 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(body, b"")
 
-    def test_version_0_5_1_in_config_health_and_changelog(self) -> None:
-        self.assertEqual(config.APP_VERSION, "0.5.1")
+    def test_version_0_6_0_in_config_health_and_changelog(self) -> None:
+        self.assertEqual(config.APP_VERSION, "0.6.0")
         status, payload = self.get_json("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload["version"], "0.5.1")
+        self.assertEqual(payload["version"], "0.6.0")
         changelog = (Path(__file__).resolve().parent / "CHANGELOG.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("## [0.5.1]", changelog)
+        self.assertIn("## [0.6.0]", changelog)
 
     def test_static_and_json_cache_headers(self) -> None:
         for path in ("/static/style.css", "/static/app.js"):
@@ -1391,15 +1689,17 @@ class MigrationTest(unittest.TestCase):
                 self.assertIn("is_read", columns)
                 self.assertIn("read_at", columns)
                 self.assertIn("content_html", columns)
+                self.assertIn("metadata_updated_at", columns)
 
                 row = conn.execute(
-                    "SELECT is_read, read_at, content_html FROM articles "
-                    "WHERE guid = 'legacy'"
+                    "SELECT is_read, read_at, content_html, metadata_updated_at "
+                    "FROM articles WHERE guid = 'legacy'"
                 ).fetchone()
                 assert row is not None
                 self.assertEqual(row["is_read"], 0)
                 self.assertIsNone(row["read_at"])
                 self.assertIsNone(row["content_html"])
+                self.assertIsNone(row["metadata_updated_at"])
             finally:
                 conn.close()
 

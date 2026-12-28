@@ -370,6 +370,22 @@ body {
   text-decoration: underline;
 }
 
+.export-links {
+  color: var(--muted);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.export-link {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.export-link:hover,
+.export-link:focus-visible {
+  text-decoration: underline;
+}
+
 .summary {
   margin: 0 0 0.65rem;
   color: var(--summary-text);
@@ -442,6 +458,15 @@ body {
 .article-loaded-note {
   color: var(--muted);
   font-size: 0.82rem;
+}
+
+.article-stale-note {
+  color: var(--summary-text);
+  background: var(--accent-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.12rem 0.55rem;
+  font-size: 0.8rem;
 }
 
 .comments-link {

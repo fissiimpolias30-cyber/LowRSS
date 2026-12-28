@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-APP_VERSION = "0.5.1"
+APP_VERSION = "0.6.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = BASE_DIR / "news.db"
@@ -44,6 +44,13 @@ USER_AGENT = (
 HTTP_TIMEOUT = 20.0
 ITEMS_PER_FEED = 10
 MIN_DOMAIN_INTERVAL = 1.0
+
+# Политика обновления сохранённых статей: через сколько дней article_fetched_at
+# считается устаревшим (на странице статьи показывается пометка).
+ARTICLE_REFRESH_TTL_DAYS = 7
+# Сетевые ретраи для RSS и статей: повторные попытки после первой и пауза между ними.
+FETCH_MAX_RETRIES = 2
+FETCH_RETRY_DELAY = 3.0
 
 # Кэш robots.txt в SQLite: 48 часов по умолчанию.
 ROBOTS_CACHE_TTL = 48 * 60 * 60
