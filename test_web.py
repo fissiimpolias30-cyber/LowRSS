@@ -1856,6 +1856,71 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn(f"≈ 2 мин · {len(long_text)} симв.", text)
         self.assertIn("≈ 1 мин · 12 симв.", text)
 
+    def test_api_articles_omits_content_by_default_and_include_content(self) -> None:
+        article_id = self._insert_cached_article(
+            guid="content-trim",
+            title="Статья с полным текстом",
+            content_text="Полный текст статьи.",
+            content_html="<p>Полный текст статьи.</p>",
+            url="https://example.test/news/content-trim",
+        )
+
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        for item in data["articles"]:
+            self.assertNotIn("content_text", item)
+            self.assertNotIn("content_html", item)
+            self.assertIn("reading_time_min", item)
+            self.assertIn("text_length", item)
+        item = next(
+            row for row in data["articles"] if row["id"] == article_id
+        )
+        self.assertEqual(item["reading_time_min"], 1)
+        self.assertEqual(item["text_length"], len("Полный текст статьи."))
+
+        status, data = self.get_json("/api/articles?include_content=1")
+        self.assertEqual(status, 200)
+        item = next(
+            row for row in data["articles"] if row["id"] == article_id
+        )
+        self.assertEqual(item["content_text"], "Полный текст статьи.")
+        self.assertEqual(item["content_html"], "<p>Полный текст статьи.</p>")
+
+    def test_help_page_lists_shortcuts_and_is_linked_from_pages(self) -> None:
+        article_id = self._insert_cached_article(
+            guid="help-article",
+            title="Статья для справки",
+            content_text="Текст.",
+            content_html="<p>Текст.</p>",
+            url="https://example.test/news/help-article",
+        )
+        status, headers, body = self.request("GET", "/help")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"))
+        text = body.decode("utf-8")
+        self.assertIn("Клавиатурные сокращения", text)
+        self.assertIn("<kbd>j</kbd>", text)
+        self.assertIn("<kbd>k</kbd>", text)
+        self.assertIn("<kbd>o</kbd>", text)
+        self.assertIn("<kbd>Enter</kbd>", text)
+        self.assertIn("<kbd>r</kbd>", text)
+        self.assertIn("<kbd>c</kbd>", text)
+        self.assertIn("<kbd>?</kbd>", text)
+        self.assertIn("href=\"/settings\"", text)
+        self.assertIn("href=\"/stats\"", text)
+        self.assertIn("/article/&lt;id&gt;", text)
+
+        for path in (
+            "/",
+            "/settings",
+            "/stats",
+            f"/article/{article_id}",
+        ):
+            with self.subTest(path=path):
+                page_status, _page_headers, page_body = self.request("GET", path)
+                self.assertEqual(page_status, 200)
+                self.assertIn('href="/help"', page_body.decode("utf-8"))
+
     def test_fts_index_updates_on_insert_metadata_content_and_comments(self) -> None:
         conn = db.connect(self.db_path)
         try:

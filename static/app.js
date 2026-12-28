@@ -11,6 +11,22 @@
   const FONT_SIZE_STORAGE_KEY = "lowrss-font-size";
   const FONT_SIZES = [14, 16, 18, 20];
   const FEED_SCROLL_KEY = "lowrss-feed-scroll";
+  const HELP_MODAL_HTML =
+    '<div class="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-modal-title">' +
+    '  <div class="help-modal-head">' +
+    '    <h2 id="help-modal-title">Клавиатурные сокращения</h2>' +
+    '    <button type="button" class="help-modal-close secondary-button" aria-label="Закрыть подсказку">Закрыть ✕</button>' +
+    "  </div>" +
+    '  <div class="help-modal-body">' +
+    "    <p><strong>Лента:</strong> <kbd>j</kbd>/<kbd>k</kbd> — следующая/предыдущая карточка, " +
+    "<kbd>o</kbd> или <kbd>Enter</kbd> — открыть выбранную, <kbd>r</kbd> — обновить ленту, " +
+    "<kbd>?</kbd> — подсказка.</p>" +
+    "    <p><strong>Статья:</strong> <kbd>j</kbd>/<kbd>k</kbd> — следующий/предыдущий абзац или секция, " +
+    "<kbd>r</kbd> — обновить статью, <kbd>c</kbd> — к комментариям, <kbd>?</kbd> — подсказка.</p>" +
+    '    <p class="help-modal-note">Сокращения не срабатывают в полях ввода. <kbd>Esc</kbd> закрывает подсказку.</p>' +
+    '    <p><a class="back-link" href="/help">Полная справка →</a></p>' +
+    "  </div>" +
+    "</div>";
   let currentFontSize = 16;
 
   let wasRunning = false;
@@ -19,6 +35,10 @@
   let autoRefreshSeconds = 0;
   let autoRefreshTimer = null;
   let renderedSignature = null;
+  let selectedCardIndex = -1;
+  let articleSectionIndex = -1;
+  let helpModal = null;
+  let helpModalLastFocus = null;
 
   function currentTheme() {
     return document.documentElement.getAttribute("data-theme") === "dark"
@@ -376,6 +396,7 @@
     }
     const items = Array.isArray(articles) ? articles : [];
     renderedSignature = articlesSignature(items);
+    selectedCardIndex = -1;
     feed.textContent = "";
     if (items.length === 0) {
       feed.appendChild(
@@ -785,6 +806,276 @@
     }
   }
 
+  function setupHelpModal() {
+    const overlay = document.createElement("div");
+    overlay.id = "help-modal";
+    overlay.className = "help-modal-overlay";
+    overlay.hidden = true;
+    overlay.innerHTML = HELP_MODAL_HTML;
+    overlay.addEventListener("click", function (event) {
+      if (event.target === overlay) {
+        closeHelpModal();
+      }
+    });
+    const closeButton = overlay.querySelector(".help-modal-close");
+    if (closeButton) {
+      closeButton.addEventListener("click", closeHelpModal);
+    }
+    document.body.appendChild(overlay);
+    helpModal = overlay;
+  }
+
+  function openHelpModal() {
+    if (!helpModal) {
+      setupHelpModal();
+    }
+    if (!helpModal) {
+      return;
+    }
+    helpModalLastFocus = document.activeElement;
+    helpModal.hidden = false;
+    const closeButton = helpModal.querySelector(".help-modal-close");
+    if (closeButton && typeof closeButton.focus === "function") {
+      closeButton.focus();
+    }
+  }
+
+  function closeHelpModal() {
+    if (!helpModal || helpModal.hidden) {
+      return;
+    }
+    helpModal.hidden = true;
+    if (
+      helpModalLastFocus &&
+      typeof helpModalLastFocus.focus === "function" &&
+      document.contains(helpModalLastFocus)
+    ) {
+      helpModalLastFocus.focus();
+    }
+    helpModalLastFocus = null;
+  }
+
+  function toggleHelpModal() {
+    if (helpModal && !helpModal.hidden) {
+      closeHelpModal();
+    } else {
+      openHelpModal();
+    }
+  }
+
+  function isEditableTarget(target) {
+    if (!target || typeof target !== "object") {
+      return false;
+    }
+    const tag = target.tagName ? String(target.tagName).toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+      return true;
+    }
+    if (target.isContentEditable) {
+      return true;
+    }
+    if (typeof target.closest === "function") {
+      const editable = target.closest("[contenteditable]");
+      if (editable) {
+        const value = editable.getAttribute("contenteditable");
+        if (value === "" || value === "true" || value === "plaintext-only") {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isInteractiveTarget(target) {
+    if (!target || typeof target.closest !== "function") {
+      return false;
+    }
+    return Boolean(
+      target.closest(
+        'button, a[href], input, select, textarea, summary, [role="button"]'
+      )
+    );
+  }
+
+  function feedCards() {
+    if (!feed) {
+      return [];
+    }
+    return Array.from(feed.querySelectorAll(".news-card"));
+  }
+
+  function selectFeedCard(index) {
+    const cards = feedCards();
+    if (!cards.length) {
+      return;
+    }
+    const next = Math.max(0, Math.min(cards.length - 1, index));
+    cards.forEach(function (card, cardIndex) {
+      card.classList.toggle("is-keyboard-selected", cardIndex === next);
+    });
+    selectedCardIndex = next;
+    const card = cards[next];
+    card.tabIndex = -1;
+    if (typeof card.focus === "function") {
+      card.focus({ preventScroll: true });
+    }
+    if (typeof card.scrollIntoView === "function") {
+      card.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function openSelectedCard() {
+    const cards = feedCards();
+    if (selectedCardIndex < 0 || selectedCardIndex >= cards.length) {
+      return;
+    }
+    const articleId = cards[selectedCardIndex].dataset.articleId;
+    if (!articleId) {
+      return;
+    }
+    window.location.href = "/article/" + encodeURIComponent(articleId);
+  }
+
+  function articleSections() {
+    const content = document.querySelector(".article-content");
+    if (!content) {
+      return [];
+    }
+    return Array.from(
+      content.querySelectorAll("p, h2, h3, h4, blockquote, pre, ul, ol, table")
+    );
+  }
+
+  function scrollArticleSection(step) {
+    const sections = articleSections();
+    if (!sections.length) {
+      window.scrollBy(0, step > 0 ? window.innerHeight * 0.8 : -window.innerHeight * 0.8);
+      return;
+    }
+    let next = articleSectionIndex;
+    if (next < 0 || next >= sections.length) {
+      const marker = (window.scrollY || 0) + 80;
+      if (step > 0) {
+        next = sections.findIndex(function (section) {
+          return section.getBoundingClientRect().top + (window.scrollY || 0) > marker;
+        });
+        if (next === -1) {
+          next = sections.length - 1;
+        }
+      } else {
+        next = 0;
+        sections.forEach(function (section, index) {
+          const top =
+            section.getBoundingClientRect().top + (window.scrollY || 0);
+          if (top < marker - 8) {
+            next = index;
+          }
+        });
+      }
+    } else {
+      next = Math.max(
+        0,
+        Math.min(sections.length - 1, next + step)
+      );
+    }
+    articleSectionIndex = next;
+    const section = sections[next];
+    if (typeof section.scrollIntoView === "function") {
+      section.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  }
+
+  function setupKeyboardShortcuts() {
+    document.addEventListener("keydown", function (event) {
+      if (event.defaultPrevented) {
+        return;
+      }
+      if (event.key === "Escape" && helpModal && !helpModal.hidden) {
+        event.preventDefault();
+        closeHelpModal();
+        return;
+      }
+      if (event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (isEditableTarget(event.target)) {
+        return;
+      }
+      if (event.key === "?") {
+        event.preventDefault();
+        toggleHelpModal();
+        return;
+      }
+      if (helpModal && !helpModal.hidden) {
+        return;
+      }
+
+      const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+      const cards = feedCards();
+      if (feed && cards.length) {
+        if (key === "j") {
+          event.preventDefault();
+          selectFeedCard(selectedCardIndex < 0 ? 0 : selectedCardIndex + 1);
+          return;
+        }
+        if (key === "k") {
+          event.preventDefault();
+          selectFeedCard(selectedCardIndex < 0 ? 0 : selectedCardIndex - 1);
+          return;
+        }
+        if (key === "o" || (key === "Enter" && !isInteractiveTarget(event.target))) {
+          if (selectedCardIndex >= 0 && selectedCardIndex < cards.length) {
+            event.preventDefault();
+            openSelectedCard();
+            return;
+          }
+        }
+        if (key === "r") {
+          event.preventDefault();
+          if (refreshButton && !refreshButton.disabled) {
+            requestRefresh();
+          }
+          return;
+        }
+        return;
+      }
+
+      if (document.querySelector(".article-page")) {
+        if (key === "j") {
+          event.preventDefault();
+          scrollArticleSection(1);
+          return;
+        }
+        if (key === "k") {
+          event.preventDefault();
+          scrollArticleSection(-1);
+          return;
+        }
+        if (key === "r") {
+          event.preventDefault();
+          const refreshArticleButton =
+            document.getElementById("refresh-article-btn");
+          if (refreshArticleButton && !refreshArticleButton.disabled) {
+            refreshArticleButton.click();
+          }
+          return;
+        }
+        if (key === "c") {
+          event.preventDefault();
+          const comments = document.getElementById("comments");
+          if (comments) {
+            if (typeof comments.scrollIntoView === "function") {
+              comments.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else {
+              window.location.hash = "#comments";
+            }
+          }
+          return;
+        }
+      }
+    });
+  }
+
   function setupFeedScroll() {
     if (!feed) {
       return;
@@ -1145,6 +1436,7 @@
   async function init() {
     setupThemeToggle();
     setupFontSizeControl();
+    setupKeyboardShortcuts();
     setupFeedScroll();
     if (netstatLine) {
       await pollNetstat();

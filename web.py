@@ -1388,9 +1388,11 @@ def load_behavior_settings(conn: Any) -> dict[str, Any]:
     }
 
 
-def article_to_view(row: dict[str, Any]) -> dict[str, Any]:
+def article_to_view(
+    row: dict[str, Any], *, include_content: bool = False
+) -> dict[str, Any]:
     reading_time_min, text_length = _article_content_metrics(row)
-    return {
+    view = {
         "id": row["id"],
         "source": row["source_name"],
         "title": row["title"],
@@ -1405,6 +1407,10 @@ def article_to_view(row: dict[str, Any]) -> dict[str, Any]:
         "reading_time_min": reading_time_min,
         "text_length": text_length,
     }
+    if include_content:
+        view["content_text"] = row.get("content_text") or ""
+        view["content_html"] = row.get("content_html") or ""
+    return view
 
 
 def _safe_href(value: Any) -> str:
@@ -1762,6 +1768,7 @@ def render_index(
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
         <a class="back-link" href="/settings">Настройки источников</a>
         <a class="back-link" href="/stats">Статистика</a>
+        <a class="back-link" href="/help">Помощь</a>
 {FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
         <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
@@ -2168,6 +2175,7 @@ def render_settings(
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
         <a class="back-link" href="/">← К ленте</a>
         <a class="back-link" href="/stats">Статистика</a>
+        <a class="back-link" href="/help">Помощь</a>
 {FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
       </div>
@@ -2319,6 +2327,7 @@ def render_stats(stats: Mapping[str, Any]) -> str:
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
         <a class="back-link" href="/">← К ленте</a>
         <a class="back-link" href="/settings">Настройки источников</a>
+        <a class="back-link" href="/help">Помощь</a>
 {FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
       </div>
@@ -2369,6 +2378,86 @@ def render_stats(stats: Mapping[str, Any]) -> str:
     <section class="stats-panel" aria-label="Последние записи fetch_log">
       <h2 class="settings-section-title">Последние записи fetch_log</h2>
 {runs_html}
+    </section>
+  </main>
+
+  <footer class="footer">
+    {version_label()}
+  </footer>
+</body>
+</html>
+"""
+
+
+def render_help() -> str:
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Помощь — Новости</title>
+{FAVICON_LINK_HTML}
+{THEME_INIT_SCRIPT}
+{FONT_INIT_SCRIPT}
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1><a class="brand-link" href="/">Новости</a></h1>
+        <p class="subtitle">Помощь и клавиатурные сокращения</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <a class="back-link" href="/">← К ленте</a>
+        <a class="back-link" href="/settings">Настройки источников</a>
+        <a class="back-link" href="/stats">Статистика</a>
+{FONT_CONTROL_HTML}
+{THEME_BUTTON_HTML}
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="help-panel" aria-label="Клавиатурные сокращения">
+      <h2 class="comments-title">Клавиатурные сокращения</h2>
+      <p class="settings-note">Сокращения не срабатывают, когда фокус находится в поле ввода, текстовом поле или редактируемом блоке. Модальную подсказку также можно открыть клавишей <kbd>?</kbd>.</p>
+      <h3 class="settings-section-title">Лента (<code>/</code>)</h3>
+      <table class="help-table">
+        <thead><tr><th>Клавиша</th><th>Действие</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>j</kbd></td><td>Выбрать следующую карточку</td></tr>
+          <tr><td><kbd>k</kbd></td><td>Выбрать предыдущую карточку</td></tr>
+          <tr><td><kbd>o</kbd> / <kbd>Enter</kbd></td><td>Открыть выбранную статью</td></tr>
+          <tr><td><kbd>r</kbd></td><td>Запустить обновление ленты (запрос к источникам)</td></tr>
+          <tr><td><kbd>?</kbd></td><td>Открыть или закрыть подсказку</td></tr>
+        </tbody>
+      </table>
+      <h3 class="settings-section-title">Статья (<code>/article/&lt;id&gt;</code>)</h3>
+      <table class="help-table">
+        <thead><tr><th>Клавиша</th><th>Действие</th></tr></thead>
+        <tbody>
+          <tr><td><kbd>j</kbd></td><td>Перейти к следующему абзацу или секции</td></tr>
+          <tr><td><kbd>k</kbd></td><td>Перейти к предыдущему абзацу или секции</td></tr>
+          <tr><td><kbd>r</kbd></td><td>Обновить статью</td></tr>
+          <tr><td><kbd>c</kbd></td><td>Перейти к комментариям</td></tr>
+          <tr><td><kbd>?</kbd></td><td>Открыть или закрыть подсказку</td></tr>
+        </tbody>
+      </table>
+      <p class="settings-note"><kbd>Esc</kbd> закрывает подсказку. Отметить одну статью прочитанной можно, открыв её.</p>
+    </section>
+
+    <section class="help-panel" aria-label="Основные страницы">
+      <h2 class="comments-title">Основные страницы</h2>
+      <ul class="help-pages">
+        <li><a href="/"><code>/</code></a> — лента новостей с поиском, фильтром по источнику и непрочитанным.</li>
+        <li><a href="/settings"><code>/settings</code></a> — настройки источников, поведение ленты, экспорт и импорт OPML/JSON.</li>
+        <li><a href="/stats"><code>/stats</code></a> — статистика базы, кэша изображений и последних запусков.</li>
+        <li><code>/article/&lt;id&gt;</code> — страница статьи: полный текст, изображения, комментарии и экспорт JSON/Markdown.</li>
+        <li><code>/help</code> — эта страница с подсказками.</li>
+      </ul>
     </section>
   </main>
 
@@ -2591,6 +2680,7 @@ def render_article_page(
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
         <a class="back-link" href="/settings">Настройки источников</a>
         <a class="back-link" href="/stats">Статистика</a>
+        <a class="back-link" href="/help">Помощь</a>
 {FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
         <a class="back-link" href="/">← К ленте</a>
@@ -3170,6 +3260,7 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
         unread: bool = False,
         source_id: int | None = None,
         offset: int = 0,
+        include_content: bool = False,
     ) -> list[dict[str, Any]]:
         conn = db.connect(self.server.db_path)
         try:
@@ -3183,7 +3274,10 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             )
         finally:
             conn.close()
-        return [article_to_view(row) for row in rows]
+        return [
+            article_to_view(row, include_content=include_content)
+            for row in rows
+        ]
 
     def _handle_get(self) -> None:
         parsed = urlparse(self.path)
@@ -3241,6 +3335,11 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 status.get("last_result"),
             )
             body = render_stats(stats).encode("utf-8")
+            self._send_bytes(200, body, "text/html; charset=utf-8")
+            return
+
+        if path == "/help":
+            body = render_help().encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
             return
 
@@ -3410,12 +3509,18 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             if error is not None or filters is None:
                 self._send_json(400, {"error": error or "некорректные параметры"})
                 return
+            include_values = parse_qs(parsed.query).get("include_content", [])
+            include_content = any(
+                value.strip().lower() in ("1", "true", "yes", "on")
+                for value in include_values
+            )
             articles = self._load_articles(
                 filters["limit"],
                 query=filters["q"],
                 unread=filters["unread"],
                 source_id=filters["source_id"],
                 offset=filters["offset"],
+                include_content=include_content,
             )
             self._send_json(
                 200,
