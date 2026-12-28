@@ -181,11 +181,33 @@ class OverclockersAdapterTest(unittest.TestCase):
             result["image_urls"],
             ["https://overclockers.ru/st/images/soft/2026/12/25/ves.jpg"],
         )
-        self.assertIsNone(result["comments_count"])
+        self.assertEqual(result["comments_count"], 0)
         self.assertEqual(json.loads(result["reactions_json"]), {})
 
-    def test_parse_comments_returns_none_without_static_comments(self) -> None:
-        self.assertIsNone(overclockers.parse_comments(self.html, OVERCLOCKERS_URL))
+    def test_comments_url_and_parse_static_comments_page(self) -> None:
+        self.assertEqual(
+            overclockers.comments_url(self.html, OVERCLOCKERS_URL),
+            "https://overclockers.ru/comments/read?type=1&materialId=143770",
+        )
+        comments_html = read_fixture("overclockers_comments.html")
+        comments = overclockers.parse_comments(
+            comments_html, "https://overclockers.ru/comments/read"
+        )
+        self.assertIsNotNone(comments)
+        assert comments is not None
+        # Удалённая системная запись без .oc-text пропускается.
+        self.assertEqual(len(comments), 3)
+        first, second, third = comments
+        self.assertEqual(first["id"], 1053187)
+        self.assertEqual(first["author"], "John Headon")
+        self.assertEqual(first["published_at"], "2019-10-30T08:42:03.122Z")
+        self.assertIn("Молодцы", first["text"])
+        self.assertEqual(first["rating"], {"plus": 0, "minus": 0, "score": 0})
+        self.assertEqual(second["author"], "Арчибальдо Урцайт")
+        self.assertEqual(second["rating"], {"plus": 0, "minus": 14, "score": -14})
+        self.assertEqual(third["author"], "D3v1L0rN")
+        self.assertIn("Бэби", third["text"])
+        self.assertEqual(third["rating"], {"plus": 2, "minus": 0, "score": 2})
 
 
 class ShazooAdapterTest(unittest.TestCase):
@@ -206,11 +228,31 @@ class ShazooAdapterTest(unittest.TestCase):
                 "all-new-gallery-1024x654-1.jpg"
             ],
         )
-        self.assertIsNone(result["comments_count"])
+        self.assertEqual(result["comments_count"], 0)
         self.assertEqual(json.loads(result["reactions_json"]), {})
 
-    def test_parse_comments_returns_none_without_stable_block(self) -> None:
-        self.assertIsNone(shazoo.parse_comments(self.html, SHAZOO_URL))
+    def test_comments_url_and_parse_open_thread_json(self) -> None:
+        self.assertEqual(
+            shazoo.comments_url(self.html, SHAZOO_URL),
+            "https://shazoo.ru/api/threads/199612",
+        )
+        payload = read_fixture("shazoo_thread.json")
+        comments = shazoo.parse_comments(
+            payload, "https://shazoo.ru/api/threads/199612"
+        )
+        self.assertIsNotNone(comments)
+        assert comments is not None
+        self.assertEqual(len(comments), 3)
+        first, second, third = comments
+        self.assertEqual(first["id"], 3434518)
+        self.assertEqual(first["author"], "Lovecraft")
+        self.assertEqual(first["published_at"], "2026-12-26T17:52:22.000000Z")
+        self.assertIn("паршивый интерфейс", first["text"])
+        self.assertEqual(first["rating"], {"plus": 3, "minus": 0, "score": 3})
+        self.assertEqual(second["author"], "Dagon")
+        self.assertEqual(third["rating"], {"plus": 0, "minus": 1, "score": -1})
+        # HTML статьи без JSON не ломает разбор, комментариев в нём нет.
+        self.assertEqual(shazoo.parse_comments(self.html, SHAZOO_URL), [])
 
 
 class AdapterRegistryTest(unittest.TestCase):

@@ -992,6 +992,160 @@ class WebSmokeTest(unittest.TestCase):
             conn.close()
         return article_id
 
+    def _insert_igromania_article(
+        self, *, cache_robots: bool = True
+    ) -> tuple[int, str]:
+        article_url = "https://www.igromania.ru/news/171006/unbeatable/"
+        conn = db.connect(self.db_path)
+        try:
+            if cache_robots:
+                db.save_robots_cache(
+                    conn,
+                    "https://www.igromania.ru/robots.txt",
+                    "User-agent: *\nAllow: /\n",
+                    datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                )
+            db.insert_article(
+                conn,
+                {
+                    "source_id": 1,
+                    "guid": "igromania-test-article",
+                    "url": article_url,
+                    "title": "Статья Igromania для теста",
+                    "summary": "Анонс Igromania из RSS.",
+                    "published_at": "2026-12-26T15:00:00+00:00",
+                    "fetched_at": "2026-12-26T15:05:00+00:00",
+                    "content_text": None,
+                    "image_urls_json": "[]",
+                    "comments_count": None,
+                    "reactions_json": "{}",
+                },
+            )
+            article_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'igromania-test-article'"
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+        return article_id, article_url
+
+    def test_igromania_403_shows_rss_summary_and_caches_unavailable(self) -> None:
+        article_id, article_url = self._insert_igromania_article()
+        self.article_routes[article_url] = (403, b"forbidden", {})
+
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn(
+            "Полный текст недоступен (HTTP 403). Показан анонс из RSS.",
+            text,
+        )
+        self.assertIn("Открыть оригинал ↗", text)
+        self.assertIn("Анонс Igromania из RSS.", text)
+        self.assertIn(f'href="{article_url}"', text)
+        self.assertEqual(self.article_calls, [article_url])
+
+        conn = db.connect(self.db_path)
+        try:
+            row = db.get_article(conn, article_id)
+        finally:
+            conn.close()
+        assert row is not None
+        self.assertEqual(row["article_error"], "HTTP 403")
+        self.assertIsNone(row["article_fetched_at"])
+
+        # Повторное открытие берёт признак недоступности из БД, без сети.
+        status, _headers, _body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.article_calls, [article_url])
+
+        # Ручной refresh делает одну попытку и снова кэширует 403.
+        status, _headers, _body = self.request(
+            "POST", f"/api/article/{article_id}/refresh"
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(self.article_calls, [article_url, article_url])
+
+    def test_igromania_robots_block_does_not_request_article(self) -> None:
+        article_id, article_url = self._insert_igromania_article(
+            cache_robots=False
+        )
+        robots_url = "https://www.igromania.ru/robots.txt"
+        self.article_routes[robots_url] = (
+            200,
+            b"User-agent: *\nDisallow: /\n",
+            {"Content-Type": "text/plain"},
+        )
+
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn(
+            "Полный текст недоступен (robots.txt). Показан анонс из RSS.",
+            text,
+        )
+        self.assertIn("Анонс Igromania из RSS.", text)
+        self.assertNotIn(article_url, self.article_calls)
+        self.assertEqual(self.article_calls, [robots_url])
+
+        status, _headers, _body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        self.assertEqual(self.article_calls, [robots_url])
+
+    def test_manual_article_refresh_uses_single_attempt(self) -> None:
+        article_id, article_url = self._insert_igromania_article()
+        self.article_routes[article_url] = [
+            FetchError("сетевая ошибка: Read timed out"),
+            (200, b"<html><body>ok</body></html>", {}),
+        ]
+
+        status, _headers, _body = self.request(
+            "POST", f"/api/article/{article_id}/refresh"
+        )
+        self.assertEqual(status, 502)
+        self.assertEqual(self.article_calls, [article_url])
+        self.assertEqual(self.article_sleeps, [])
+
+    def test_overclockers_comments_fetch_static_page(self) -> None:
+        article_url = (
+            "https://overclockers.ru/world/show/143770/"
+            "krupnyj-vetropark-verbnaya-ves-v-rostovskoj-oblasti-"
+            "planirujut-zapustit-v-pervom-kvartale-2027-goda"
+        )
+        comments_url = (
+            "https://overclockers.ru/comments/read"
+            "?type=1&materialId=143770"
+        )
+        article_id = self._insert_cached_article(
+            guid="overclockers-comments-test",
+            title="Статья Overclockers",
+            content_text="Текст статьи.",
+            content_html="<p>Текст статьи.</p>",
+            url=article_url,
+        )
+        self.article_routes[article_url] = (
+            200,
+            (FIXTURES / "overclockers_article.html").read_bytes(),
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+        self.article_routes[comments_url] = (
+            200,
+            (FIXTURES / "overclockers_comments.html").read_bytes(),
+            {"Content-Type": "text/html; charset=utf-8"},
+        )
+
+        status, _headers, body = self.request(
+            "POST", f"/api/article/{article_id}/comments"
+        )
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertFalse(payload["cached"])
+        self.assertTrue(payload["supported"])
+        self.assertEqual(payload["count"], 3)
+        self.assertEqual(payload["comments"][0]["author"], "John Headon")
+        self.assertIn(comments_url, self.article_calls)
+
     def test_article_page_fetches_once_caches_and_loads_comments(self) -> None:
         article_id = self._insert_opennet_article()
         article_url = "https://www.opennet.ru/opennews/art.shtml?num=999999"

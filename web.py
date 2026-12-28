@@ -479,6 +479,10 @@ class ArticleFetchError(RuntimeError):
     """Не удалось скачать или разобрать HTML статьи."""
 
 
+class ArticleBlockedError(ArticleFetchError):
+    """Источник запретил загрузку (403/429/robots.txt)."""
+
+
 class ImageNotFound(LookupError):
     """Статья или изображение с указанным индексом не найдены."""
 
@@ -554,7 +558,13 @@ class ArticleService:
             raise ArticleNotFound(f"статья {article_id} не найдена")
         return row
 
-    def _fetch_html(self, row: Mapping[str, Any]) -> tuple[str, int]:
+    def _fetch_url(
+        self,
+        row: Mapping[str, Any],
+        url: str,
+        *,
+        max_retries: int | None = None,
+    ) -> tuple[str, int]:
         article_id = int(row["id"])
         if self.client_factory is not None:
             client = self.client_factory()
@@ -569,21 +579,33 @@ class ArticleService:
             conn = db.connect(self.db_path)
             try:
                 robots = fetch_module.RobotsPolicy(conn, client, sleep=self._sleep)
-                decision = robots.check(str(row["source_name"]), str(row["url"]))
+                decision = robots.check(str(row["source_name"]), url)
             finally:
                 conn.close()
             if not decision.allowed:
                 message = decision.error or "доступ запрещён robots.txt"
                 self._log_article_error(row, article_id, message)
-                raise ArticleFetchError(message)
+                raise ArticleBlockedError(message)
             try:
-                response = fetch_module.request_with_retries(
-                    client, str(row["url"]), sleep=self._sleep
-                )
+                if max_retries is None:
+                    response = fetch_module.request_with_retries(
+                        client, url, sleep=self._sleep
+                    )
+                else:
+                    response = fetch_module.request_with_retries(
+                        client,
+                        url,
+                        max_retries=max_retries,
+                        sleep=self._sleep,
+                    )
             except fetch_module.FetchError as exc:
                 message = str(exc)
                 self._log_article_error(row, article_id, message)
                 raise ArticleFetchError(message) from exc
+            if response.status_code in (403, 429):
+                message = f"HTTP {response.status_code}"
+                self._log_article_error(row, article_id, message)
+                raise ArticleBlockedError(message)
             if response.status_code != 200:
                 message = f"HTTP {response.status_code}"
                 self._log_article_error(row, article_id, message)
@@ -595,6 +617,22 @@ class ArticleService:
             return decode_html(response.content, response.headers), len(response.content)
         finally:
             client.close()
+
+    def _fetch_html(
+        self, row: Mapping[str, Any], *, max_retries: int | None = None
+    ) -> tuple[str, int]:
+        return self._fetch_url(
+            row, str(row["url"]), max_retries=max_retries
+        )
+
+    def _save_article_error(
+        self, row: Mapping[str, Any], message: str
+    ) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            db.set_article_error(conn, int(row["id"]), message)
+        finally:
+            conn.close()
 
     def _log_article_error(
         self, row: Mapping[str, Any], article_id: int, message: str
@@ -662,9 +700,19 @@ class ArticleService:
         if row.get("article_fetched_at"):
             self._emit(f"[ARTICLE] {source} #{article_id}: из кэша")
             return row, None
+        if row.get("article_error"):
+            error = str(row["article_error"])
+            self._emit(
+                f"[ARTICLE] {source} #{article_id}: из кэша недоступности ({error})"
+            )
+            return row, error
         started = time.monotonic()
         try:
             html_text, downloaded_bytes = self._fetch_html(row)
+        except ArticleBlockedError as exc:
+            self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
+            self._save_article_error(row, str(exc))
+            return row, str(exc)
         except ArticleFetchError as exc:
             self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
             return row, str(exc)
@@ -692,7 +740,13 @@ class ArticleService:
         source = str(row.get("source_name") or "?")
         started = time.monotonic()
         try:
-            html_text, downloaded_bytes = self._fetch_html(row)
+            html_text, downloaded_bytes = self._fetch_html(
+                row, max_retries=0
+            )
+        except ArticleBlockedError as exc:
+            self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
+            self._save_article_error(row, str(exc))
+            raise
         except ArticleFetchError as exc:
             self._emit(f"[ARTICLE] {source} #{article_id}: ошибка {exc}")
             raise
@@ -737,8 +791,28 @@ class ArticleService:
             self._emit(f"[COMMENTS] {source} #{article_id}: ошибка {exc}")
             raise
         adapter = adapters.get_adapter(str(row["url"]))
+        comments_target: str | None = None
+        comments_url_fn = getattr(adapter, "comments_url", None)
+        if callable(comments_url_fn):
+            try:
+                comments_target = comments_url_fn(
+                    html_text, str(row["url"])
+                )
+            except Exception:  # noqa: BLE001 - разбор ссылки не должен ломать
+                comments_target = None
+        comments_html = html_text
+        comments_page_url = str(row["url"])
+        if comments_target and comments_target != comments_page_url:
+            try:
+                comments_html, _ = self._fetch_url(row, str(comments_target))
+            except ArticleFetchError as exc:
+                self._emit(
+                    f"[COMMENTS] {source} #{article_id}: ошибка {exc}"
+                )
+                raise
+            comments_page_url = str(comments_target)
         try:
-            parsed = adapter.parse_comments(html_text, str(row["url"]))
+            parsed = adapter.parse_comments(comments_html, comments_page_url)
         except Exception as exc:  # noqa: BLE001
             self._emit(
                 f"[COMMENTS] {source} #{article_id}: ошибка разбора: {exc}"
@@ -751,7 +825,11 @@ class ArticleService:
         conn = db.connect(self.db_path)
         try:
             count_update: int | None = None
-            if supported and row.get("comments_count") is None:
+            current_count = row.get("comments_count")
+            if supported and (
+                current_count is None
+                or (isinstance(current_count, int) and current_count <= 0)
+            ):
                 count_update = len(comments)
             db.save_article_comments(
                 conn,
@@ -1966,6 +2044,15 @@ def _render_comments_block(row: Mapping[str, Any]) -> str:
     )
 
 
+def _article_blocked_label(error: str) -> str | None:
+    text = str(error or "").strip()
+    if text in ("HTTP 403", "HTTP 429"):
+        return text
+    if "robots" in text.lower():
+        return "robots.txt"
+    return None
+
+
 def render_article_page(
     row: Mapping[str, Any], error: str | None = None
 ) -> str:
@@ -2008,11 +2095,22 @@ def render_article_page(
 
     error_html = ""
     if error:
-        error_html = (
-            '<p class="article-error" role="alert">'
-            f"Не удалось загрузить полный текст: {html.escape(error)}. "
-            "Показан сохранённый анонс.</p>"
-        )
+        blocked_label = _article_blocked_label(error)
+        if blocked_label is not None:
+            error_html = (
+                '<p class="article-error" role="alert">'
+                f"Полный текст недоступен ({html.escape(blocked_label)}). "
+                "Показан анонс из RSS. "
+                f'<a class="original-link" href="{href}" '
+                'target="_blank" rel="noopener noreferrer">'
+                "Открыть оригинал ↗</a></p>"
+            )
+        else:
+            error_html = (
+                '<p class="article-error" role="alert">'
+                f"Не удалось загрузить полный текст: {html.escape(error)}. "
+                "Показан сохранённый анонс.</p>"
+            )
 
     reactions = _json_dict(row.get("reactions_json"))
     reactions_html = ""

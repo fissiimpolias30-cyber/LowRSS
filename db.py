@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS articles (
     reactions_json   TEXT NOT NULL DEFAULT '{}',
     comments_json    TEXT,
     article_fetched_at  TEXT,
+    article_error       TEXT,
     comments_fetched_at TEXT,
     metadata_updated_at TEXT,
     is_read          INTEGER NOT NULL DEFAULT 0,
@@ -118,6 +119,7 @@ def connect(db_path: str | Path = DEFAULT_DB) -> sqlite3.Connection:
 _ARTICLE_MIGRATION_COLUMNS = (
     ("comments_json", "TEXT"),
     ("article_fetched_at", "TEXT"),
+    ("article_error", "TEXT"),
     ("comments_fetched_at", "TEXT"),
     ("metadata_updated_at", "TEXT"),
     ("content_html", "TEXT"),
@@ -771,6 +773,7 @@ def get_article(conn: sqlite3.Connection, article_id: int) -> dict[str, object] 
             a.reactions_json,
             a.comments_json,
             a.article_fetched_at,
+            a.article_error,
             a.comments_fetched_at,
             a.is_read,
             a.read_at,
@@ -806,7 +809,8 @@ def update_article_full(
                 image_urls_json = ?,
                 comments_count = COALESCE(?, comments_count),
                 reactions_json = ?,
-                article_fetched_at = ?
+                article_fetched_at = ?,
+                article_error = NULL
             WHERE id = ?
             """,
             (
@@ -820,6 +824,17 @@ def update_article_full(
             ),
         )
         _reindex_article(conn, article_id)
+
+
+def set_article_error(
+    conn: sqlite3.Connection, article_id: int, error: str | None
+) -> None:
+    """Кэширует причину недоступности полного текста (например, HTTP 403)."""
+    with conn:
+        conn.execute(
+            "UPDATE articles SET article_error = ? WHERE id = ?",
+            (error, article_id),
+        )
 
 
 def mark_article_read(
