@@ -8,7 +8,10 @@
   const netstatLine = document.getElementById("netstat");
   const themeToggle = document.getElementById("theme-toggle");
   const THEME_STORAGE_KEY = "lowrss-theme";
+  const FONT_SIZE_STORAGE_KEY = "lowrss-font-size";
+  const FONT_SIZES = [14, 16, 18, 20];
   const FEED_SCROLL_KEY = "lowrss-feed-scroll";
+  let currentFontSize = 16;
 
   let wasRunning = false;
   let pollTimer = null;
@@ -44,6 +47,72 @@
         // localStorage может быть недоступен — тема всё равно переключится.
       }
       updateThemeButton();
+    });
+  }
+
+  function readFontSize() {
+    try {
+      const saved = parseInt(
+        window.localStorage.getItem(FONT_SIZE_STORAGE_KEY),
+        10
+      );
+      if (FONT_SIZES.indexOf(saved) !== -1) {
+        return saved;
+      }
+    } catch (error) {
+      // localStorage может быть недоступен — используем размер по умолчанию.
+    }
+    const cssSize = parseFloat(
+      window.getComputedStyle(document.documentElement).getPropertyValue(
+        "--base-font-size"
+      )
+    );
+    if (FONT_SIZES.indexOf(cssSize) !== -1) {
+      return cssSize;
+    }
+    return 16;
+  }
+
+  function applyFontSize(size) {
+    currentFontSize = size;
+    document.documentElement.style.setProperty(
+      "--base-font-size",
+      size + "px"
+    );
+    document.querySelectorAll("[data-font-size-label]").forEach(function (el) {
+      el.textContent = String(size);
+    });
+    document.querySelectorAll("[data-font-step]").forEach(function (button) {
+      const step = Number(button.dataset.fontStep);
+      const atLimit =
+        (step < 0 && size <= FONT_SIZES[0]) ||
+        (step > 0 && size >= FONT_SIZES[FONT_SIZES.length - 1]);
+      button.disabled = atLimit;
+    });
+  }
+
+  function setupFontSizeControl() {
+    applyFontSize(readFontSize());
+    document.querySelectorAll("[data-font-step]").forEach(function (button) {
+      button.addEventListener("click", function () {
+        const step = Number(button.dataset.fontStep);
+        if (!step) {
+          return;
+        }
+        const currentIndex = FONT_SIZES.indexOf(currentFontSize);
+        const baseIndex = currentIndex === -1 ? 1 : currentIndex;
+        const nextIndex = Math.min(
+          FONT_SIZES.length - 1,
+          Math.max(0, baseIndex + step)
+        );
+        const next = FONT_SIZES[nextIndex];
+        applyFontSize(next);
+        try {
+          window.localStorage.setItem(FONT_SIZE_STORAGE_KEY, String(next));
+        } catch (error) {
+          // localStorage может быть недоступен — размер всё равно применится.
+        }
+      });
     });
   }
 
@@ -913,6 +982,7 @@
 
   async function init() {
     setupThemeToggle();
+    setupFontSizeControl();
     setupFeedScroll();
     if (netstatLine) {
       await pollNetstat();

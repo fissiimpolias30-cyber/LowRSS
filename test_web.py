@@ -2542,6 +2542,119 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(body, b"")
 
+    def test_favicon_svg_and_global_controls(self) -> None:
+        status, headers, body = self.request("GET", "/static/favicon.svg")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("image/svg+xml"))
+        self.assertEqual(
+            headers["cache-control"], "public, max-age=3600"
+        )
+        svg = body.decode("utf-8")
+        self.assertIn("<svg", svg)
+        self.assertNotIn("https://", svg)
+        self.assertNotIn("http://", svg.replace("http://www.w3.org/2000/svg", ""))
+
+        article_id = self._insert_cached_article(
+            guid="controls-article",
+            title="Статья для проверки шапки",
+            content_text="Текст.",
+            content_html="<p>Текст.</p>",
+            url="https://example.test/news/controls-article",
+        )
+        for path in (
+            "/",
+            "/settings",
+            "/stats",
+            f"/article/{article_id}",
+        ):
+            with self.subTest(path=path):
+                status, headers, body = self.request("GET", path)
+                self.assertEqual(status, 200)
+                self.assertTrue(headers["content-type"].startswith("text/html"))
+                text = body.decode("utf-8")
+                self.assertIn(
+                    '<link rel="icon" type="image/svg+xml" '
+                    'href="/static/favicon.svg">',
+                    text,
+                )
+                self.assertIn("lowrss-font-size", text)
+                self.assertIn("--base-font-size", text)
+                self.assertIn('data-font-step="-1"', text)
+                self.assertIn('data-font-step="1"', text)
+                if path != "/stats":
+                    self.assertIn('href="/stats"', text)
+                self.assertIn("Статистика", text)
+
+    def test_stats_page_and_api_stats(self) -> None:
+        self.image_cache_dir.mkdir(parents=True, exist_ok=True)
+        (self.image_cache_dir / "one.png").write_bytes(b"12345")
+        (self.image_cache_dir / "two.jpg").write_bytes(b"1234567")
+        conn = db.connect(self.db_path)
+        try:
+            db.add_fetch_log(
+                conn,
+                created_at="2026-12-27T00:00:00+00:00",
+                source="Тест Источник",
+                stage="rss",
+                error="HTTP 500",
+                used_fallback_cache=True,
+            )
+            for index in range(11):
+                db.add_fetch_log(
+                    conn,
+                    created_at=f"2026-12-27T00:01:{index:02d}+00:00",
+                    source="Тест Источник",
+                    stage="image",
+                    error=f"ошибка {index}",
+                )
+        finally:
+            conn.close()
+
+        status, data = self.get_json("/api/stats")
+        self.assertEqual(status, 200)
+        for key in (
+            "version",
+            "articles_count",
+            "sources_count",
+            "unread_count",
+            "db_size_bytes",
+            "image_cache_files",
+            "image_cache_size_bytes",
+            "last_result",
+            "last_runs",
+        ):
+            self.assertIn(key, data)
+        self.assertEqual(data["version"], config.APP_VERSION)
+        self.assertEqual(data["articles_count"], 2)
+        self.assertEqual(data["sources_count"], 1)
+        self.assertEqual(data["unread_count"], 2)
+        self.assertGreater(data["db_size_bytes"], 0)
+        self.assertEqual(data["image_cache_files"], 2)
+        self.assertEqual(data["image_cache_size_bytes"], 12)
+        self.assertEqual(len(data["last_runs"]), 10)
+        self.assertEqual(
+            set(data["last_runs"][0].keys()),
+            {
+                "created_at",
+                "source",
+                "stage",
+                "used_fallback_cache",
+                "error",
+            },
+        )
+
+        status, headers, body = self.request("GET", "/stats")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/html"))
+        text = body.decode("utf-8")
+        self.assertIn("Статистика", text)
+        self.assertIn("← К ленте", text)
+        self.assertIn("Последние записи fetch_log", text)
+        self.assertIn("ошибка 10", text)
+        self.assertIn("12 Б", text)
+        self.assertIn(f"LowRSS v{config.APP_VERSION}", text)
+        self.assertIn("lowrss-theme", text)
+
     def test_version_0_8_0_in_config_health_and_changelog(self) -> None:
         self.assertEqual(config.APP_VERSION, "0.8.0")
         status, payload = self.get_json("/health")

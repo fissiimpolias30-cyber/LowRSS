@@ -1,5 +1,6 @@
 :root {
   color-scheme: light;
+  --base-font-size: 16px;
   --bg: #f3f4f6;
   --surface: #ffffff;
   --surface-alt: #fafafa;
@@ -84,6 +85,7 @@
 
 html {
   scroll-behavior: smooth;
+  font-size: var(--base-font-size);
 }
 
 body {
@@ -91,7 +93,7 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "DejaVu Sans", Arial, sans-serif;
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.5;
 }
 
@@ -162,6 +164,59 @@ body {
 .back-link:hover,
 .back-link:focus-visible {
   text-decoration: underline;
+}
+
+.font-size-control {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.12rem;
+  border: 1px solid var(--secondary-border);
+  border-radius: 8px;
+  background: var(--secondary-bg);
+}
+
+.font-size-button {
+  width: 1.85rem;
+  height: 1.85rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.font-size-button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.font-size-button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.font-size-button:disabled {
+  color: var(--disabled-text);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.font-size-label {
+  min-width: 1.55rem;
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .theme-toggle {
@@ -1111,4 +1166,69 @@ body {
 
 .import-reload-button {
   margin-top: 0.35rem;
+}
+
+.stats-panel {
+  margin-bottom: 1rem;
+  padding: 1.1rem 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+.stats-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+  margin: 0.5rem 0 1rem;
+}
+
+.stats-card {
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+}
+
+.stats-card-label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.stats-card-value {
+  margin: 0.2rem 0 0;
+  color: var(--text);
+  font-size: 1.25rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.stats-table-wrap {
+  overflow-x: auto;
+}
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.stats-table th,
+.stats-table td {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--table-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.stats-table th {
+  background: var(--table-head-bg);
+  font-weight: 650;
+}
+
+.stats-empty {
+  margin: 0;
+  color: var(--muted);
 }

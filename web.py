@@ -12,6 +12,7 @@ import hashlib
 import html
 import ipaddress
 import json
+import os
 import re
 import sqlite3
 import subprocess
@@ -86,8 +87,14 @@ NETSTAT_PROC_PATH = Path("/proc/net/dev")
 STATIC_FILES = {
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/static/favicon.svg": ("favicon.svg", "image/svg+xml"),
 }
 THEME_STORAGE_KEY = "lowrss-theme"
+FONT_SIZE_STORAGE_KEY = "lowrss-font-size"
+FONT_SIZES = (14, 16, 18, 20)
+FAVICON_LINK_HTML = (
+    '  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">'
+)
 THEME_INIT_SCRIPT = f"""  <script>
     (function () {{
       var theme = "light";
@@ -104,14 +111,130 @@ THEME_INIT_SCRIPT = f"""  <script>
       document.documentElement.setAttribute("data-theme", theme);
     }})();
   </script>"""
+FONT_INIT_SCRIPT = f"""  <script>
+    (function () {{
+      var size = 16;
+      try {{
+        var saved = parseInt(window.localStorage.getItem("{FONT_SIZE_STORAGE_KEY}"), 10);
+        if (saved === 14 || saved === 16 || saved === 18 || saved === 20) {{
+          size = saved;
+        }}
+      }} catch (error) {{
+        size = 16;
+      }}
+      document.documentElement.style.setProperty("--base-font-size", size + "px");
+    }})();
+  </script>"""
 THEME_BUTTON_HTML = (
     '        <button id="theme-toggle" class="theme-toggle" type="button" '
     'aria-label="Переключить тему" title="Переключить тему">🌙</button>'
 )
+FONT_CONTROL_HTML = """        <div class="font-size-control" role="group" aria-label="Размер шрифта">
+          <button class="font-size-button" type="button" data-font-step="-1" aria-label="Уменьшить размер шрифта" title="Уменьшить шрифт">A−</button>
+          <span class="font-size-label" data-font-size-label aria-live="polite">16</span>
+          <button class="font-size-button" type="button" data-font-step="1" aria-label="Увеличить размер шрифта" title="Увеличить шрифт">A+</button>
+        </div>"""
 
 
 def version_label() -> str:
     return f"LowRSS v{html.escape(APP_VERSION, quote=True)}"
+
+
+def format_bytes(value: int) -> str:
+    """Форматирует размер в байтах для страницы статистики."""
+    number = max(0, int(value or 0))
+    if number < 1024:
+        return f"{number} Б"
+    amount = float(number)
+    for unit in ("КБ", "МБ", "ГБ"):
+        amount /= 1024.0
+        if amount < 1024.0:
+            return f"{amount:.1f} {unit}"
+    return f"{amount / 1024.0:.1f} ТБ"
+
+
+def collect_stats(
+    db_path: str | Path,
+    image_cache_dir: str | Path,
+    last_result: Any = None,
+) -> dict[str, Any]:
+    """Собирает статистику для /stats и /api/stats, не падая без файлов/таблиц."""
+    db_file = Path(db_path)
+    articles_count = 0
+    sources_count = 0
+    unread_count = 0
+    last_runs: list[dict[str, Any]] = []
+
+    try:
+        if db_file.exists():
+            conn = db.connect(db_file)
+            try:
+                def scalar(sql: str) -> int:
+                    try:
+                        row = conn.execute(sql).fetchone()
+                    except sqlite3.Error:
+                        return 0
+                    if row is None or row[0] is None:
+                        return 0
+                    return int(row[0])
+
+                articles_count = scalar("SELECT COUNT(*) FROM articles")
+                sources_count = scalar("SELECT COUNT(*) FROM sources")
+                unread_count = scalar(
+                    "SELECT COUNT(*) FROM articles "
+                    "WHERE COALESCE(is_read, 0) = 0"
+                )
+                try:
+                    rows = db.get_fetch_log(conn, 10)
+                except sqlite3.Error:
+                    rows = []
+                last_runs = [
+                    {
+                        "created_at": row.get("created_at"),
+                        "source": row.get("source"),
+                        "stage": row.get("stage"),
+                        "used_fallback_cache": row.get("used_fallback_cache"),
+                        "error": row.get("error"),
+                    }
+                    for row in rows
+                ]
+            finally:
+                conn.close()
+    except (sqlite3.Error, OSError):
+        pass
+
+    try:
+        db_size_bytes = int(os.path.getsize(db_file))
+    except OSError:
+        db_size_bytes = 0
+
+    image_cache_files = 0
+    image_cache_size_bytes = 0
+    try:
+        cache_path = Path(image_cache_dir)
+        if cache_path.is_dir():
+            for entry in cache_path.iterdir():
+                try:
+                    if not entry.is_file():
+                        continue
+                    image_cache_files += 1
+                    image_cache_size_bytes += int(entry.stat().st_size)
+                except OSError:
+                    continue
+    except OSError:
+        pass
+
+    return {
+        "version": APP_VERSION,
+        "articles_count": articles_count,
+        "sources_count": sources_count,
+        "unread_count": unread_count,
+        "db_size_bytes": db_size_bytes,
+        "image_cache_files": image_cache_files,
+        "image_cache_size_bytes": image_cache_size_bytes,
+        "last_result": last_result,
+        "last_runs": last_runs,
+    }
 
 
 class ServerLogger:
@@ -1519,8 +1642,9 @@ def render_index(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Новости — локальный агрегатор</title>
-  <link rel="icon" href="data:,">
+{FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
+{FONT_INIT_SCRIPT}
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -1534,6 +1658,8 @@ def render_index(
       <div class="topbar-actions">
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
         <a class="back-link" href="/settings">Настройки источников</a>
+        <a class="back-link" href="/stats">Статистика</a>
+{FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
         <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
       </div>
@@ -1896,8 +2022,9 @@ def render_settings(sources: list[Mapping[str, Any]]) -> str:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Настройки источников — Новости</title>
-  <link rel="icon" href="data:,">
+{FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
+{FONT_INIT_SCRIPT}
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -1911,6 +2038,8 @@ def render_settings(sources: list[Mapping[str, Any]]) -> str:
       <div class="topbar-actions">
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
         <a class="back-link" href="/">← К ленте</a>
+        <a class="back-link" href="/stats">Статистика</a>
+{FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
       </div>
     </div>
@@ -1962,6 +2091,139 @@ def render_settings(sources: list[Mapping[str, Any]]) -> str:
 
   <footer class="footer">
     Изменения сохраняются в таблицу sources локальной SQLite-базы news.db.<br>
+    {version_label()}
+  </footer>
+</body>
+</html>
+"""
+
+
+def _render_last_runs_html(runs: list[Mapping[str, Any]]) -> str:
+    if not runs:
+        return '<p class="stats-empty">Записей в журнале пока нет.</p>'
+    rows = []
+    for run in runs:
+        created_at = html.escape(str(run.get("created_at") or "—"), quote=True)
+        source = html.escape(str(run.get("source") or "—"), quote=True)
+        stage = html.escape(str(run.get("stage") or "—"), quote=True)
+        fallback = "да" if int(run.get("used_fallback_cache") or 0) else "нет"
+        error = html.escape(str(run.get("error") or ""), quote=True)
+        rows.append(
+            "          <tr>"
+            f"<td>{created_at}</td>"
+            f"<td>{source}</td>"
+            f"<td>{stage}</td>"
+            f"<td>{fallback}</td>"
+            f"<td>{error}</td>"
+            "</tr>"
+        )
+    rows_html = "\n".join(rows)
+    return f"""      <div class="stats-table-wrap">
+        <table class="stats-table">
+          <thead>
+            <tr><th>Время</th><th>Источник</th><th>Этап</th><th>Старый кэш</th><th>Ошибка</th></tr>
+          </thead>
+          <tbody>
+{rows_html}
+          </tbody>
+        </table>
+      </div>"""
+
+
+def render_stats(stats: Mapping[str, Any]) -> str:
+    articles_count = int(stats.get("articles_count") or 0)
+    sources_count = int(stats.get("sources_count") or 0)
+    unread_count = int(stats.get("unread_count") or 0)
+    db_size_bytes = int(stats.get("db_size_bytes") or 0)
+    image_cache_files = int(stats.get("image_cache_files") or 0)
+    image_cache_size_bytes = int(stats.get("image_cache_size_bytes") or 0)
+    version = html.escape(str(stats.get("version") or APP_VERSION), quote=True)
+    last_result_html = html.escape(
+        describe_last_result(stats.get("last_result"))
+    )
+    last_runs = stats.get("last_runs")
+    runs_html = _render_last_runs_html(
+        [item for item in last_runs if isinstance(item, Mapping)]
+        if isinstance(last_runs, list)
+        else []
+    )
+    return f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Статистика — Новости</title>
+{FAVICON_LINK_HTML}
+{THEME_INIT_SCRIPT}
+{FONT_INIT_SCRIPT}
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <h1><a class="brand-link" href="/">Новости</a></h1>
+        <p class="subtitle">Статистика</p>
+      </div>
+      <div class="topbar-actions">
+        <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <a class="back-link" href="/">← К ленте</a>
+        <a class="back-link" href="/settings">Настройки источников</a>
+{FONT_CONTROL_HTML}
+{THEME_BUTTON_HTML}
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="stats-panel" aria-label="Статистика">
+      <h2 class="comments-title">Статистика</h2>
+      <div class="stats-summary">
+        <div class="stats-card">
+          <p class="stats-card-label">Статей</p>
+          <p class="stats-card-value">{articles_count}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Непрочитанных</p>
+          <p class="stats-card-value">{unread_count}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Источников</p>
+          <p class="stats-card-value">{sources_count}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Размер БД</p>
+          <p class="stats-card-value" title="{db_size_bytes} Б">{format_bytes(db_size_bytes)}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Файлов в кэше картинок</p>
+          <p class="stats-card-value">{image_cache_files}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Размер кэша картинок</p>
+          <p class="stats-card-value" title="{image_cache_size_bytes} Б">{format_bytes(image_cache_size_bytes)}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Версия</p>
+          <p class="stats-card-value">{version}</p>
+        </div>
+      </div>
+      <p class="settings-note">Данные собраны из локальной базы news.db и кэша изображений.</p>
+    </section>
+
+    <section class="stats-panel" aria-label="Последний запуск">
+      <h2 class="settings-section-title">Последний запуск</h2>
+      <p class="settings-note">{last_result_html}</p>
+    </section>
+
+    <section class="stats-panel" aria-label="Последние записи fetch_log">
+      <h2 class="settings-section-title">Последние записи fetch_log</h2>
+{runs_html}
+    </section>
+  </main>
+
+  <footer class="footer">
     {version_label()}
   </footer>
 </body>
@@ -2163,8 +2425,9 @@ def render_article_page(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — Новости</title>
-  <link rel="icon" href="data:,">
+{FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
+{FONT_INIT_SCRIPT}
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" defer></script>
 </head>
@@ -2177,6 +2440,9 @@ def render_article_page(
       </div>
       <div class="topbar-actions">
         <span id="netstat" class="netstat" aria-live="off">Сеть: …</span>
+        <a class="back-link" href="/settings">Настройки источников</a>
+        <a class="back-link" href="/stats">Статистика</a>
+{FONT_CONTROL_HTML}
 {THEME_BUTTON_HTML}
         <a class="back-link" href="/">← К ленте</a>
       </div>
@@ -2733,6 +2999,27 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 conn.close()
             body = render_settings(sources).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
+            return
+
+        if path == "/stats":
+            status = self.server.refresh.status()
+            stats = collect_stats(
+                self.server.db_path,
+                self.server.images.cache_dir,
+                status.get("last_result"),
+            )
+            body = render_stats(stats).encode("utf-8")
+            self._send_bytes(200, body, "text/html; charset=utf-8")
+            return
+
+        if path == "/api/stats":
+            status = self.server.refresh.status()
+            stats = collect_stats(
+                self.server.db_path,
+                self.server.images.cache_dir,
+                status.get("last_result"),
+            )
+            self._send_json(200, stats)
             return
 
         if path == "/api/sources":
