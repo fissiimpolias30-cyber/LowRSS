@@ -979,6 +979,269 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(second["comments_count"], 5)
         self.assertTrue(second["has_images"])
 
+    def test_settings_get_set_and_default_fts_enabled(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            self.assertEqual(db.get_setting(conn, "fts_enabled"), "1")
+            self.assertEqual(db.get_setting(conn, "missing", "fallback"), "fallback")
+            db.set_setting(conn, "future_option", "42")
+            self.assertEqual(db.get_setting(conn, "future_option"), "42")
+            db.set_setting(conn, "future_option", "43")
+            self.assertEqual(db.get_setting(conn, "future_option"), "43")
+        finally:
+            conn.close()
+
+    def test_fts_index_updates_on_insert_metadata_content_and_comments(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": 1,
+                        "guid": "fts-article",
+                        "url": "https://example.test/news/fts",
+                        "title": "Квантовый заголовок",
+                        "summary": "Уникальный термин альфа",
+                        "published_at": "2026-12-26T10:00:00+00:00",
+                        "fetched_at": "2026-12-26T10:01:00+00:00",
+                        "content_text": None,
+                        "image_urls_json": "[]",
+                        "comments_count": None,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            article_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'fts-article'"
+                ).fetchone()["id"]
+            )
+            self.assertEqual(
+                [row["id"] for row in db.search_articles(conn, query="Квантовый")],
+                [article_id],
+            )
+
+            db.update_article_metadata(
+                conn,
+                article_id,
+                title="Обновлённый заголовок",
+                summary="Новый термин бета",
+                published_at="2026-12-26T10:00:00+00:00",
+                image_urls_json="[]",
+                metadata_updated_at="2026-12-26T11:00:00+00:00",
+            )
+            self.assertEqual(
+                db.search_articles(conn, query="Квантовый"), []
+            )
+            self.assertEqual(
+                [row["id"] for row in db.search_articles(conn, query="заголовок")],
+                [article_id],
+            )
+            self.assertEqual(
+                [row["id"] for row in db.search_articles(conn, query="бета")],
+                [article_id],
+            )
+
+            db.update_article_full(
+                conn,
+                article_id,
+                content_text="Внутри текста есть слово гироскоп.",
+                content_html="<p>Внутри текста есть слово гироскоп.</p>",
+                image_urls_json="[]",
+                comments_count=1,
+                reactions_json="{}",
+                article_fetched_at="2026-12-26T12:00:00+00:00",
+            )
+            self.assertEqual(
+                [row["id"] for row in db.search_articles(conn, query="гироскоп")],
+                [article_id],
+            )
+
+            db.save_article_comments(
+                conn,
+                article_id,
+                comments_json=json.dumps(
+                    [{"author": "Тестер", "text": "Комментарий про квазар"}],
+                    ensure_ascii=False,
+                ),
+                comments_fetched_at="2026-12-26T12:05:00+00:00",
+            )
+            self.assertEqual(
+                [row["id"] for row in db.search_articles(conn, query="квазар")],
+                [article_id],
+            )
+        finally:
+            conn.close()
+
+    def test_init_db_backfills_fts_for_existing_articles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "legacy_fts.db"
+            conn = db.connect(db_path)
+            try:
+                conn.executescript(
+                    """
+                    CREATE TABLE sources (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        rss_url TEXT NOT NULL,
+                        site_url TEXT NOT NULL
+                    );
+                    CREATE TABLE articles (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        source_id INTEGER NOT NULL,
+                        guid TEXT NOT NULL,
+                        url TEXT NOT NULL,
+                        title TEXT NOT NULL,
+                        summary TEXT,
+                        published_at TEXT,
+                        fetched_at TEXT NOT NULL,
+                        content_text TEXT,
+                        image_urls_json TEXT NOT NULL DEFAULT '[]',
+                        comments_count INTEGER,
+                        reactions_json TEXT NOT NULL DEFAULT '{}'
+                    );
+                    INSERT INTO sources (id, name, rss_url, site_url)
+                    VALUES (1, 'Legacy', 'https://legacy.test/rss', 'https://legacy.test/');
+                    INSERT INTO articles (
+                        source_id, guid, url, title, summary, fetched_at
+                    ) VALUES (
+                        1, 'legacy-fts', 'https://legacy.test/1',
+                        'Наследие полнотекста', 'Старое описание',
+                        '2026-12-25T00:00:00+00:00'
+                    );
+                    """
+                )
+                conn.commit()
+                db.init_db(conn)
+                rows = db.search_articles(conn, query="Наследие")
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["guid"], "legacy-fts")
+            finally:
+                conn.close()
+
+    def _insert_filter_fixture(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            db.seed_sources(
+                conn,
+                [
+                    {
+                        "name": "Второй Источник",
+                        "rss_url": "https://second.test/rss.xml",
+                        "site_url": "https://second.test/",
+                    }
+                ],
+            )
+            second_id = int(
+                conn.execute(
+                    "SELECT id FROM sources WHERE rss_url = ?",
+                    ("https://second.test/rss.xml",),
+                ).fetchone()["id"]
+            )
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": second_id,
+                        "guid": "second-1",
+                        "url": "https://second.test/news/mars",
+                        "title": "Космическая новость",
+                        "summary": "Ракета летит к Марсу.",
+                        "published_at": "2026-12-25T12:00:00+00:00",
+                        "fetched_at": "2026-12-25T12:01:00+00:00",
+                        "content_text": None,
+                        "image_urls_json": "[]",
+                        "comments_count": None,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            old_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'old-1'"
+                ).fetchone()["id"]
+            )
+            db.mark_article_read(conn, old_id, "2026-12-26T00:00:00+00:00")
+        finally:
+            conn.close()
+
+    def test_api_articles_filters_and_fts_query(self) -> None:
+        self._insert_filter_fixture()
+
+        status, data = self.get_json("/api/articles?unread=1")
+        self.assertEqual(status, 200)
+        titles = {item["title"] for item in data["articles"]}
+        self.assertNotIn("Старая новость", titles)
+        self.assertIn("Свежая <новость> & тест", titles)
+        self.assertIn("Космическая новость", titles)
+
+        status, data = self.get_json("/api/articles?source=2")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["articles"][0]["title"], "Космическая новость")
+
+        status, data = self.get_json("/api/articles?q=" + quote("Марсу"))
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["articles"][0]["title"], "Космическая новость")
+
+        status, data = self.get_json(
+            "/api/articles?q=" + quote("новость") + "&unread=1&source=1"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            [item["title"] for item in data["articles"]],
+            ["Свежая <новость> & тест"],
+        )
+
+        status, data = self.get_json("/api/articles?limit=1&offset=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["offset"], 1)
+
+        for raw_query in (
+            '"OR" (test) * - : ^',
+            "C++",
+            "a" * 500,
+            "***",
+            "NEAR(",
+        ):
+            with self.subTest(raw_query=raw_query):
+                status, data = self.get_json(
+                    "/api/articles?q=" + quote(raw_query)
+                )
+                self.assertEqual(status, 200)
+                self.assertIn("articles", data)
+
+        self.assertEqual(self.get_json("/api/articles?source=bad")[0], 400)
+        self.assertEqual(self.get_json("/api/articles?offset=-1")[0], 400)
+
+    def test_index_filter_form_and_server_side_filters(self) -> None:
+        self._insert_filter_fixture()
+        status, _headers, body = self.request(
+            "GET",
+            "/?q=" + quote("Марсу") + "&unread=1&source=2",
+        )
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn('id="filter-form"', text)
+        self.assertIn('name="q"', text)
+        self.assertIn('value="Марсу"', text)
+        self.assertIn("Только непрочитанные", text)
+        self.assertIn("checked", text)
+        self.assertIn('<option value="2" selected>', text)
+        self.assertIn("Космическая новость", text)
+        self.assertNotIn("Старая новость", text)
+        self.assertNotIn("Свежая &lt;новость&gt;", text)
+
+        status, _headers, body = self.request("GET", "/?unread=1&source=1")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn("Свежая &lt;новость&gt; &amp; тест", text)
+        self.assertNotIn("Старая новость", text)
+        self.assertNotIn("Космическая новость", text)
+
     def test_refresh_runs_in_background_and_updates_status(self) -> None:
         status, _headers, body = self.request("POST", "/api/refresh")
         payload = json.loads(body.decode("utf-8"))
@@ -1600,15 +1863,18 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(body, b"")
 
-    def test_version_0_6_0_in_config_health_and_changelog(self) -> None:
-        self.assertEqual(config.APP_VERSION, "0.6.0")
+    def test_version_0_7_0_in_config_health_and_changelog(self) -> None:
+        self.assertEqual(config.APP_VERSION, "0.7.0")
         status, payload = self.get_json("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload["version"], "0.6.0")
+        self.assertEqual(payload["version"], "0.7.0")
+        status, status_payload = self.get_json("/api/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(status_payload["version"], "0.7.0")
         changelog = (Path(__file__).resolve().parent / "CHANGELOG.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("## [0.6.0]", changelog)
+        self.assertIn("## [0.7.0]", changelog)
 
     def test_static_and_json_cache_headers(self) -> None:
         for path in ("/static/style.css", "/static/app.js"):

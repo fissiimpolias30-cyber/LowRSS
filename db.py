@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable, Mapping
@@ -74,6 +76,20 @@ CREATE TABLE IF NOT EXISTS fetch_log (
 
 CREATE INDEX IF NOT EXISTS ix_fetch_log_created_at
     ON fetch_log (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Полнотекстовый поиск FTS5; rowid совпадает с articles.id.
+CREATE VIRTUAL TABLE IF NOT EXISTS articles_fts USING fts5(
+    title,
+    summary,
+    content_text,
+    comments_text,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
 """
 
 _FETCH_LOG_TABLE_SQL = """
@@ -118,6 +134,115 @@ _SOURCE_MIGRATION_COLUMNS = (
 )
 
 
+def get_setting(
+    conn: sqlite3.Connection, key: str, default: str | None = None
+) -> str | None:
+    row = conn.execute(
+        "SELECT value FROM settings WHERE key = ?", (key,)
+    ).fetchone()
+    if row is None:
+        return default
+    return str(row["value"])
+
+
+def set_setting(conn: sqlite3.Connection, key: str, value: object) -> None:
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT (key) DO UPDATE SET value = excluded.value
+            """,
+            (str(key), str(value)),
+        )
+
+
+def _comments_text(comments_json: object) -> str:
+    """Извлекает текст комментариев из comments_json для FTS-индекса."""
+    if not comments_json:
+        return ""
+    try:
+        data = json.loads(str(comments_json))
+    except (TypeError, ValueError):
+        return ""
+    parts: list[str] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, str):
+            parts.append(value)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                if key in ("text", "comment", "content") and isinstance(item, str):
+                    parts.append(item)
+                else:
+                    walk(item)
+
+    walk(data)
+    return "\n".join(part for part in parts if part)
+
+
+def _reindex_article(conn: sqlite3.Connection, article_id: int) -> None:
+    """Пересобирает строку articles_fts для одной статьи (без commit)."""
+    row = conn.execute(
+        """
+        SELECT title, summary, content_text, comments_json
+        FROM articles
+        WHERE id = ?
+        """,
+        (article_id,),
+    ).fetchone()
+    conn.execute("DELETE FROM articles_fts WHERE rowid = ?", (article_id,))
+    if row is None:
+        return
+    conn.execute(
+        """
+        INSERT INTO articles_fts (
+            rowid, title, summary, content_text, comments_text
+        ) VALUES (?, ?, ?, ?, ?)
+        """,
+        (
+            article_id,
+            str(row["title"] or ""),
+            str(row["summary"] or ""),
+            str(row["content_text"] or ""),
+            _comments_text(row["comments_json"]),
+        ),
+    )
+
+
+def _backfill_fts(conn: sqlite3.Connection) -> None:
+    """Досоздаёт FTS-индекс для статей, которых ещё нет в articles_fts."""
+    rows = conn.execute(
+        """
+        SELECT id FROM articles
+        WHERE id NOT IN (SELECT rowid FROM articles_fts)
+        """
+    ).fetchall()
+    for row in rows:
+        _reindex_article(conn, int(row["id"]))
+
+
+MAX_FTS_QUERY_LENGTH = 200
+
+
+def build_fts_query(raw: object) -> str:
+    """Безопасно превращает пользовательский запрос в FTS5 MATCH-выражение."""
+    text = re.sub(r"[\x00-\x1f]+", " ", str(raw or ""))
+    text = re.sub(r"\s+", " ", text).strip()[:MAX_FTS_QUERY_LENGTH]
+    # Кавычки убираем, а каждый токен заключаем в кавычки: операторы FTS5
+    # (OR/AND/NOT/NEAR, *, -, :, скобки) становятся обычным текстом.
+    text = text.replace('"', " ")
+    tokens = [token for token in text.split() if token]
+    return " ".join(f'"{token}"' for token in tokens)
+
+
+def _fts_enabled(conn: sqlite3.Connection) -> bool:
+    value = get_setting(conn, "fts_enabled", "1")
+    return str(value or "1").strip().lower() not in ("0", "false", "no", "off")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     # Миграция уже существующих баз, созданных до появления новых полей.
@@ -134,6 +259,10 @@ def init_db(conn: sqlite3.Connection) -> None:
         if name not in source_columns:
             conn.execute(f"ALTER TABLE sources ADD COLUMN {name} {column_type}")
     _migrate_fetch_log_stage(conn)
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('fts_enabled', '1')"
+    )
+    _backfill_fts(conn)
     conn.commit()
 
 
@@ -277,7 +406,7 @@ def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> b
     """Вставляет статью. False означает, что сработал уникальный индекс."""
     try:
         with conn:
-            conn.execute(
+            cursor = conn.execute(
                 """
                 INSERT INTO articles (
                     source_id, guid, url, title, summary, published_at,
@@ -291,6 +420,7 @@ def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> b
                 """,
                 article,
             )
+            _reindex_article(conn, int(cursor.lastrowid))
         return True
     except sqlite3.IntegrityError:
         return False
@@ -327,6 +457,7 @@ def update_article_metadata(
                 article_id,
             ),
         )
+        _reindex_article(conn, article_id)
 
 
 def get_robots_cache(
@@ -421,6 +552,78 @@ def get_articles(
     return [dict(row) for row in rows]
 
 
+def search_articles(
+    conn: sqlite3.Connection,
+    *,
+    query: str = "",
+    unread: bool = False,
+    source_id: int | None = None,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[dict[str, object]]:
+    """Статьи с комбинируемыми фильтрами поиска/прочтения/источника."""
+    base_select = """
+        SELECT
+            a.id,
+            a.guid,
+            a.url,
+            a.title,
+            a.summary,
+            a.published_at,
+            a.fetched_at,
+            a.image_urls_json,
+            a.comments_count,
+            a.reactions_json,
+            a.is_read,
+            a.read_at,
+            s.name AS source_name,
+            s.site_url AS source_site_url
+        FROM articles AS a
+        JOIN sources AS s ON s.id = a.source_id
+    """
+    joins: list[str] = []
+    where: list[str] = []
+    params: list[object] = []
+    raw_query = str(query or "").strip()
+    if raw_query:
+        if _fts_enabled(conn):
+            match = build_fts_query(raw_query)
+            if not match:
+                return []
+            joins.append(
+                "JOIN articles_fts ON articles_fts.rowid = a.id"
+            )
+            where.append("articles_fts MATCH ?")
+            params.append(match)
+        else:
+            where.append(
+                "("
+                "COALESCE(a.title, '') LIKE ? ESCAPE '\\' OR "
+                "COALESCE(a.summary, '') LIKE ? ESCAPE '\\' OR "
+                "COALESCE(a.content_text, '') LIKE ? ESCAPE '\\'"
+                ")"
+            )
+            escaped = (
+                raw_query.replace("\\", "\\\\")
+                .replace("%", "\\%")
+                .replace("_", "\\_")
+            )
+            pattern = f"%{escaped}%"
+            params.extend([pattern, pattern, pattern])
+    if unread:
+        where.append("a.is_read = 0")
+    if source_id is not None:
+        where.append("a.source_id = ?")
+        params.append(int(source_id))
+    sql = base_select + " " + " ".join(joins)
+    if where:
+        sql += " WHERE " + " AND ".join(where)
+    sql += " ORDER BY a.published_at DESC, a.id DESC LIMIT ? OFFSET ?"
+    params.extend([int(limit), int(offset)])
+    rows = conn.execute(sql, params).fetchall()
+    return [dict(row) for row in rows]
+
+
 def get_article(conn: sqlite3.Connection, article_id: int) -> dict[str, object] | None:
     row = conn.execute(
         """
@@ -489,6 +692,7 @@ def update_article_full(
                 article_id,
             ),
         )
+        _reindex_article(conn, article_id)
 
 
 def mark_article_read(
@@ -541,3 +745,4 @@ def save_article_comments(
             """,
             (comments_json, comments_fetched_at, comments_count, article_id),
         )
+        _reindex_article(conn, article_id)

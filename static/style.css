@@ -831,6 +831,63 @@ body {
   text-align: center;
 }
 
+.filter-bar {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 0 1rem 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 0.85rem;
+}
+
+.search-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.search-input::placeholder {
+  color: var(--muted);
+}
+
+.filter-check,
+.filter-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.filter-source select {
+  padding: 0.38rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.85rem;
+}
+
+.search-input:focus-visible,
+.filter-source select:focus-visible,
+.filter-check input:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.filter-submit {
+  flex: 0 0 auto;
+}
+
 @media (max-width: 640px) {
   .topbar-inner {
     align-items: flex-start;

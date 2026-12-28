@@ -13,7 +13,7 @@
 4. Если изменились эндпоинты или поведение — обновите `README.md`
    и карту файлов в `AGENTS.md`.
 5. Прогоните проверки:
-   `python3 -m unittest -v test_fetch test_web test_adapters test_validator`
+   `python3 -m unittest -v test_fetch test_web test_adapters test_validator test_mcp`
    и при правках JS — `node --check static/app.js`.
 6. Закоммитьте изменения и предложите команду тега:
    `git tag -a vX.Y.Z -m "Краткое описание"`

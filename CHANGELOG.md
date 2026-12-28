@@ -7,6 +7,29 @@
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+### Added
+- Таблица `settings` (`key TEXT PRIMARY KEY, value TEXT NOT NULL`), хелперы
+  `db.get_setting` / `db.set_setting` и флаг `fts_enabled` (по умолчанию `1`).
+- Полнотекстовый поиск SQLite FTS5: виртуальная таблица `articles_fts` по
+  `title`, `summary`, `content_text`, `comments_text`; индексация при вставке,
+  обновлении метаданных/текста/комментариев и backfill при `init_db()`.
+- Фильтры ленты `GET /api/articles?q=...&unread=1&source=<id>&limit=...&offset=...`:
+  комбинируются, `q` идёт через `articles_fts MATCH` с экранированием токенов и
+  ограничением длины; при выключенном `fts_enabled` — LIKE-фолбэк.
+- Поле поиска, чекбокс «Только непрочитанные» и селект источника в шапке `/`;
+  фильтры сохраняются в URL-query и учитываются в серверном рендере и JS.
+- MCP-сервер `mcp_server.py` (stdio, JSON-RPC 2.0: `initialize`, `tools/list`,
+  `tools/call`): инструменты `list_articles`, `get_article`, `export_article`,
+  `search_articles`, `refresh`; только локальная БД/локальный `fetch.py`.
+- Скилл `.opencode/skills/fact-check/SKILL.md` — чек-лист проверки статьи через
+  `export_article` и формат отчёта.
+
+### Changed
+- `APP_VERSION = "0.7.0"`; README, AGENTS, CI и команды проверки обновлены
+  (добавлены тесты `test_mcp.py`).
+
 ## [0.6.0] - 2026-12-27
 
 ### Added

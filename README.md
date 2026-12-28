@@ -10,7 +10,7 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 `/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения скачиваются
 только по клику на плейсхолдер и кэшируются на диске в `image_cache/`.
 
-Текущая версия — **LowRSS v0.6.0** (`APP_VERSION` в `config.py`); она отображается в
+Текущая версия — **LowRSS v0.7.0** (`APP_VERSION` в `config.py`); она отображается в
 подвале страниц `/`, `/settings`, `/article/<id>` и возвращается в `/health` и
 `/api/status`. CI (`.github/workflows/tests.yml`) гоняет тесты и проверку JS на push
 и pull request в `main` (Python 3.11).
@@ -29,11 +29,13 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 config.py             APP_VERSION, настройки, User-Agent, источники, TTL кэша robots.txt,
                       ARTICLE_REFRESH_TTL_DAYS, FETCH_MAX_RETRIES / FETCH_RETRY_DELAY,
                       параметры web, IMAGE_PROXY_URL / IMAGE_CACHE_DIR / IMAGE_TIMEOUT
-db.py                 схема SQLite, статьи, кэш robots.txt, журнал проблем, миграции
+db.py                 схема SQLite, статьи, settings, FTS5-поиск, кэш robots.txt, журнал, миграции
 fetch.py              загрузка RSS, conditional GET, обновление метаданных, ретраи,
                       кэш/ретраи robots.txt, статистика, --json
 list.py               вывод последних сохранённых статей в терминал
-web.py                локальный HTTP-сервер, страницы и API (только стандартная библиотека)
+web.py                локальный HTTP-сервер, страницы и API (только стандартная библиотека),
+                      фильтры ленты и экспорт статей
+mcp_server.py         MCP-сервер stdio (JSON-RPC 2.0): list/get/export/search/refresh
 adapters/             адаптеры статей и комментариев: opennet.py, kodru.py, overclockers.py,
                       shazoo.py, generic.py, dom.py, _template.py
 static/style.css      локальные стили, светлая/тёмная тема, без CDN и внешних шрифтов
@@ -46,10 +48,11 @@ test_fetch.py         тесты загрузки, дедупликации, con
 test_web.py           тесты страниц, /health, /api/*, логгера, темы, read/unread, форматирования
 test_adapters.py      тесты парсеров OpenNET.ru, Kod.ru, Overclockers.ru, Shazoo.ru
 test_validator.py     тесты tools/validate_adapter.py
+test_mcp.py           тесты MCP-сервера (stdio/JSON-RPC, tools/call) без сети
 CHANGELOG.md          история версий (Keep a Changelog)
 README.md             этот файл
 AGENTS.md             инструкции для ИИ-агента (стек, карта файлов, версионирование)
-.opencode/skills/     скиллы add-rss-source и bump-version
+.opencode/skills/     скиллы add-rss-source, bump-version и fact-check
 requirements.txt      зафиксированные версии requests и feedparser
 news.db               создаётся/обновляется запуском fetch.py или web.py (исключена из git)
 ```
@@ -147,6 +150,15 @@ python3 web.py --host 0.0.0.0 --port 8765
 - Пометка «Данные могут быть устаревшими — обновить» на `/article/<id>`, если
   `article_fetched_at` старше `ARTICLE_REFRESH_TTL_DAYS` (по умолчанию 7 дней);
   автообновления в фоне нет.
+- Таблица `settings` с флагом `fts_enabled` (по умолчанию `1`) и хелперами
+  `db.get_setting` / `db.set_setting` — задел под будущие опции.
+- Полнотекстовый поиск FTS5 (`articles_fts` по `title`, `summary`, `content_text`,
+  `comments_text`): индекс обновляется при вставке/метаданных/тексте/комментариях и
+  досоздаётся при `init_db()` для существующих статей.
+- Фильтры ленты в `/` и `GET /api/articles`: поиск `q`, `unread=1`, `source=<id>`,
+  `limit`, `offset`; фильтры комбинируются и хранятся в URL-query.
+- MCP-сервер `mcp_server.py` (stdio, JSON-RPC 2.0) для локальных ИИ-клиентов:
+  `list_articles`, `get_article`, `export_article`, `search_articles`, `refresh`.
 
 ## Веб-интерфейс
 
@@ -161,7 +173,9 @@ python3 web.py --host 0.0.0.0 --port 8765
 - бейдж «Новое» и метка непрочитанной карточки; кнопка «Отметить все прочитанными»;
 - строка сети в шапке (`/api/netstat` опрос раз в 2 секунды, при ошибке `Сеть: N/A`);
 - кнопка переключения темы, «Обновить», ссылка «Настройки источников» на `/settings`;
-- подвал с `LowRSS v0.6.0`.
+- форма фильтров в шапке: поле поиска, чекбокс «Только непрочитанные», селект
+  источника; состояние сохраняется в URL-query (`?q=&unread=1&source=`);
+- подвал с `LowRSS v0.7.0`.
 
 Страница `/settings` показывает блок «Настройки источников»: для каждого источника поле
 лимита `0..50`, кнопку «Сохранить» и подсказку ставить `1` для проверки одного URL.
@@ -207,11 +221,11 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
-| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.6.0"}` |
+| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.7.0"}` |
 | GET | `/favicon.ico` | `204 No Content` (без 404 в логе) |
 | GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
-| GET | `/api/articles?limit=N` | JSON со статьями, по умолчанию 100, `limit` от 1 до 500 |
+| GET | `/api/articles?q=&unread=1&source=<id>&limit=N&offset=M` | JSON со статьями; фильтры комбинируются, `limit` 1..500 (по умолчанию 100), `offset` ≥ 0; при `q` — FTS5 `MATCH` с экранированием |
 | POST | `/api/refresh` | Запуск `fetch.py` в фоне: `202` — запущен, `409` — уже идёт |
 | GET | `/api/status` | `{running, started_at, last_result, version}` |
 | GET | `/api/log?limit=N` | Последние записи `fetch_log` (по умолчанию 50) |
@@ -244,7 +258,48 @@ curl -s "http://127.0.0.1:8765/api/article/1/export?format=json" | python3 -m js
 curl -s "http://127.0.0.1:8765/api/article/1/export?format=markdown"
 ```
 
+## MCP-сервер
+
+`mcp_server.py` — локальный MCP-сервер поверх stdio (JSON-RPC 2.0: `initialize`,
+`ping`, `tools/list`, `tools/call`; уведомления без `id` не требуют ответа).
+Он не поднимает второй HTTP-сервер и не делает сетевых запросов: читает ту же
+SQLite `news.db` через `db.py`/`web.py`, а инструмент `refresh` запускает
+`fetch.py` отдельным процессом и возвращает JSON-сводку.
+
+```bash
+python3 mcp_server.py                 # по умолчанию news.db рядом со скриптами
+python3 mcp_server.py --db /путь/news.db
+```
+
+Пример конфига для MCP-клиента (stdio, JSON):
+
+```json
+{
+  "mcpServers": {
+    "lowrss": {
+      "command": "python3",
+      "args": ["/путь/к/LowRSS/mcp_server.py", "--db", "/путь/к/LowRSS/news.db"]
+    }
+  }
+}
+```
+
+Инструменты:
+
+| Инструмент | Аргументы | Назначение |
+|---|---|---|
+| `list_articles` | `unread?`, `source?`, `q?`, `limit?` | Статьи с фильтрами (JSON) |
+| `get_article` | `id` | Полная запись статьи из БД (без сети) |
+| `export_article` | `id`, `format? = markdown\|json` | Экспорт для чтения/fact-check |
+| `search_articles` | `q`, `limit?` | FTS5-поиск по статьям и комментариям |
+| `refresh` | — | Запуск `fetch.py` и сводка обновления |
+
+Каждый `tools/call` возвращает MCP-результат `{"content": [{"type": "text",
+"text": ...}], "isError": false}`; ошибки аргументов/отсутствующая статья — с
+`isError: true`. Таймаут `refresh` — `WEB_FETCH_TIMEOUT` (300 с).
+
 ## Схема БД
+
 
 ```sql
 CREATE TABLE sources (
@@ -300,6 +355,15 @@ CREATE TABLE fetch_log (
                             CHECK (used_fallback_cache IN (0, 1))
 );
 CREATE INDEX ix_fetch_log_created_at ON fetch_log (created_at DESC);
+
+CREATE TABLE settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE VIRTUAL TABLE articles_fts USING fts5(
+    title, summary, content_text, comments_text
+);
 ```
 
 ## Адаптеры статей
@@ -376,15 +440,17 @@ sqlite3 -header -column news.db \
   (проверка RSS/robots, адаптер, фикстура, тест, документация).
 - Скилл `.opencode/skills/bump-version/SKILL.md` — чек-лист подъёма версии
   (`APP_VERSION`, `CHANGELOG.md`, README/AGENTS, тесты, коммит и тег).
+- Скилл `.opencode/skills/fact-check/SKILL.md` — чек-лист проверки статьи через
+  `export_article` (заголовок, дата, canonical_url, цитаты, изображения, отчёт).
 
 ## Проверка
 
 ```bash
-python3 -m unittest -v test_fetch test_web test_adapters test_validator
+python3 -m unittest -v test_fetch test_web test_adapters test_validator test_mcp
 node --check static/app.js
 ```
 
-Сейчас это **82 теста**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
+Сейчас это **91 тест**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
 (`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag`/`last_modified`),
 дедупликацию, обновление RSS-метаданных без сброса текста/комментариев/`is_read`,
 ретраи сетевых ошибок RSS, robots.txt (запрет, 404), свежий кэш, ретраи и fallback
@@ -398,9 +464,14 @@ node --check static/app.js
 `/api/articles/read-all`, санитизацию HTML, TTY-логгер, тему, `/api/image/<id>/<index>`
 (кэш без сети, загрузка, прокси/fallback, `502` + `fetch_log` `stage='image'`, запрет
 чужих/внутренних URL), `Cache-Control`, `/favicon.ico` (204), `[NEW]` в `list.py`,
-версию `0.6.0` и миграцию `fetch_log`/`metadata_updated_at`.
+версию `0.7.0`, настройки `settings`, FTS-индекс (вставка/метаданные/текст/комментарии,
+backfill), фильтры `?q=&unread=1&source=`, экранирование спецсимволов FTS, форму
+фильтров в `/` и миграцию `fetch_log`/`metadata_updated_at`.
 `test_adapters.py` проверяет парсеры на фикстурах. `test_validator.py` проверяет
-валидатор адаптеров. Реальная сеть в тестах не используется.
+валидатор адаптеров. `test_mcp.py` проверяет `initialize`, `tools/list`, `tools/call`
+(`export_article` markdown/json, `list_articles`, `search_articles`, `get_article`,
+`refresh` с подменой раннера) и stdio-протокол без сети. Реальная сеть в тестах не
+используется.
 
 ## AI Disclosure
 

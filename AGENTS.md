@@ -7,19 +7,21 @@
 
 ## Карта файлов
 - `config.py` — `APP_VERSION`, настройки, User-Agent, `ROBOTS_CACHE_TTL` (48ч), `ARTICLE_REFRESH_TTL_DAYS=7`, `FETCH_MAX_RETRIES=2`, `FETCH_RETRY_DELAY=3.0`, `NET_IFACE="auto"`, порт `8765`, `IMAGE_PROXY_URL=""`, `IMAGE_CACHE_DIR="image_cache"`, `IMAGE_TIMEOUT=20`.
-- `db.py` — таблицы `sources` (вкл. `fetch_limit` 0..50, `etag`, `last_modified`), `articles` (вкл. `metadata_updated_at`, `article_fetched_at`, `comments_json`, `content_html`, `is_read`), `robots_cache`, `fetch_log` (stage `robots`/`rss`/`image`/`article`); миграции.
+- `db.py` — таблицы `sources` (вкл. `fetch_limit` 0..50, `etag`, `last_modified`), `articles` (вкл. `metadata_updated_at`, `article_fetched_at`, `comments_json`, `content_html`, `is_read`), `robots_cache`, `fetch_log` (stage `robots`/`rss`/`image`/`article`), `settings` (`key`/`value`, флаг `fts_enabled`=1, `get_setting`/`set_setting`); FTS5 `articles_fts` (`title`, `summary`, `content_text`, `comments_text`) с обновлением при вставке/метаданных/тексте/комментариях и backfill в `init_db`; экранирование FTS-запроса, миграции.
 - `fetch.py` — RSS с conditional GET (`If-None-Match`/`If-Modified-Since`, обработка 304), обновление RSS-метаданных существующих статей (`title`/`summary`/`published_at`/`image_urls_json`) без сброса `content_html`/`comments_json`/`is_read`, ретраи сетевых ошибок RSS (`request_with_retries`, лог `[RSS] ...: обновлено N записей`), `fetch_limit=0` пропускает источник, статистика (`new`/`updated`/`skipped`), `--json`.
 - `adapters/` — `opennet.py`, `kodru.py`, `overclockers.py`, `shazoo.py`, `generic.py`, `dom.py`, `_template.py`.
-- `web.py` — `/`, `/health`, `/settings`, `/article/<id>` (якорь `#comments`, кнопки обновления статьи/комментариев, пометка устаревания по `ARTICLE_REFRESH_TTL_DAYS`, ссылки «Экспорт (JSON / Markdown)»), `/favicon.ico` (204), `/api/*` (articles, refresh, status, log, netstat, sources, comments + `?force=1`, article/<id>/refresh, article/<id>/export?format=json|markdown, image/<id>/<index>); `ArticleService` ретраит сетевые ошибки статей (`FETCH_MAX_RETRIES`/`FETCH_RETRY_DELAY`) и пишет ошибки в `fetch_log` (`stage='article'`); `ImageService` кэширует картинки в `image_cache/` (sha256 URL + расширение), опционально через `IMAGE_PROXY_URL`, ошибки пишет в `fetch_log` (`stage='image'`); экспорт Markdown использует `adapters/dom.py` (`html_to_markdown`); `/health` и `/api/status` отдают `version`; подвал страниц показывает `LowRSS vX.Y.Z`; `/static/*` и `/api/image/*` отдают `Cache-Control: public, max-age=3600`.
-- `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети, ленивая загрузка картинок по клику (плейсхолдер-кнопка → «Загрузка…» → `<img>`), плавный скролл к комментариям, восстановление scrollY ленты через `sessionStorage`.
+- `web.py` — `/` (форма фильтров в шапке: `q`, `unread=1`, `source`, состояние в URL-query), `/health`, `/settings`, `/article/<id>` (якорь `#comments`, кнопки обновления статьи/комментариев, пометка устаревания по `ARTICLE_REFRESH_TTL_DAYS`, ссылки «Экспорт (JSON / Markdown)»), `/favicon.ico` (204), `/api/*` (articles с `?q=&unread=1&source=&limit=&offset=`, refresh, status, log, netstat, sources, comments + `?force=1`, article/<id>/refresh, article/<id>/export?format=json|markdown, image/<id>/<index>); `ArticleService` ретраит сетевые ошибки статей (`FETCH_MAX_RETRIES`/`FETCH_RETRY_DELAY`) и пишет ошибки в `fetch_log` (`stage='article'`); `ImageService` кэширует картинки в `image_cache/` (sha256 URL + расширение), опционально через `IMAGE_PROXY_URL`, ошибки пишет в `fetch_log` (`stage='image'`); экспорт Markdown использует `adapters/dom.py` (`html_to_markdown`); `/health` и `/api/status` отдают `version`; подвал страниц показывает `LowRSS vX.Y.Z`; `/static/*` и `/api/image/*` отдают `Cache-Control: public, max-age=3600`.
+- `static/style.css`, `static/app.js` — локальный UI, тёмная/светлая тема, счётчик сети, форма фильтров (URL-query и запросы `/api/articles` с фильтрами), ленивая загрузка картинок по клику (плейсхолдер-кнопка → «Загрузка…» → `<img>`), плавный скролл к комментариям, восстановление scrollY ленты через `sessionStorage`.
+- `mcp_server.py` — MCP-сервер stdio (JSON-RPC 2.0: initialize, ping, tools/list, tools/call): `list_articles`, `get_article`, `export_article`, `search_articles`, `refresh`; читает локальную БД и запускает `fetch.py`, без своего HTTP-сервера и сети наружу.
 - `list.py` — терминальный список статей, непрочитанные помечаются `[NEW]`.
 - `.github/workflows/tests.yml` — CI: unittest и `node --check static/app.js` (Python 3.11).
 - `tools/validate_adapter.py` — валидатор адаптеров (CLI, PASS=0/WARN=1/FAIL=2).
-- `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py`, `test_validator.py`.
+- `tests/fixtures/` — HTML-фикстуры; `test_fetch.py`, `test_web.py`, `test_adapters.py`, `test_validator.py`, `test_mcp.py`.
 - `CHANGELOG.md` — история версий (Keep a Changelog); обновляется при каждом заметном коммите.
 - `README.md` — обзор, запуск, эндпоинты, возможности, тесты.
 - [.opencode/skills/add-rss-source/SKILL.md](.opencode/skills/add-rss-source/SKILL.md) — скилл добавления нового источника; запуск `python3 tools/validate_adapter.py --url <URL> --json`.
 - [.opencode/skills/bump-version/SKILL.md](.opencode/skills/bump-version/SKILL.md) — скилл подъёма версии и записи в CHANGELOG.
+- [.opencode/skills/fact-check/SKILL.md](.opencode/skills/fact-check/SKILL.md) — скилл fact-check статьи через `export_article` (заголовок, дата, canonical_url, цитаты, ссылки на изображения, отчёт).
 
 ## Версионирование и документация
 - Правило SemVer:
@@ -34,7 +36,7 @@
 - Теги: аннотированные `git tag -a vX.Y.Z -m "..."`.
 
 ## Проверка
-- `python3 -m unittest -v test_fetch test_web test_adapters test_validator`
+- `python3 -m unittest -v test_fetch test_web test_adapters test_validator test_mcp`
 - `python3 tools/validate_adapter.py --url <URL статьи>` (или `--html-file <фикстура>`)
 - `node --check static/app.js` (при правках JS)
 

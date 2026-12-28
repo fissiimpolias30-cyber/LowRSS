@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-APP_VERSION = "0.6.0"
+APP_VERSION = "0.7.0"
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DB = BASE_DIR / "news.db"

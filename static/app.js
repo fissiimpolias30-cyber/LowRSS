@@ -301,7 +301,8 @@
       return;
     }
     try {
-      const data = await getJson("/api/articles");
+      const query = window.location.search || "";
+      const data = await getJson("/api/articles" + query);
       renderArticles(data.articles);
     } catch (error) {
       if (statusLine) {
@@ -309,6 +310,27 @@
           "Статус: не удалось обновить список — " + error.message;
       }
     }
+  }
+
+  function setupFilterForm() {
+    const form = document.getElementById("filter-form");
+    if (!form) {
+      return;
+    }
+    const select = document.getElementById("filter-source");
+    const unread = document.getElementById("filter-unread");
+    [select, unread].forEach(function (control) {
+      if (!control) {
+        return;
+      }
+      control.addEventListener("change", function () {
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else {
+          form.submit();
+        }
+      });
+    });
   }
 
   function schedulePoll(delay) {
@@ -691,6 +713,7 @@
     setupArticleRefreshButton();
     setupCommentsAnchor();
     setupMarkAllReadButton();
+    setupFilterForm();
     setupSourceSettings();
     if (feed) {
       window.addEventListener("pageshow", function (event) {

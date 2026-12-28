@@ -1055,6 +1055,55 @@ class ImageService:
 
 _IMAGE_JSON_EMPTY = (None, "", "[]")
 
+FILTER_TRUE_VALUES = ("1", "true", "yes", "on")
+
+
+def parse_article_query(
+    query: str, *, default_limit: int = WEB_FEED_LIMIT, maximum_limit: int = 500
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Разбирает общие query-параметры ленты: q, unread, source, limit, offset."""
+    params = parse_qs(query, keep_blank_values=True)
+    q = (params.get("q", [""])[0] or "").strip()
+    if len(q) > db.MAX_FTS_QUERY_LENGTH:
+        q = q[: db.MAX_FTS_QUERY_LENGTH].strip()
+    unread = any(
+        str(value).strip().lower() in FILTER_TRUE_VALUES
+        for value in params.get("unread", [])
+    )
+    source_raw = (params.get("source", [""])[0] or "").strip()
+    source_id: int | None = None
+    if source_raw:
+        try:
+            source_id = int(source_raw)
+        except ValueError:
+            return None, "source должен быть целым положительным числом"
+        if source_id < 1:
+            return None, "source должен быть целым положительным числом"
+
+    limit_raw = (params.get("limit", [str(default_limit)])[0] or "").strip()
+    try:
+        limit = int(limit_raw)
+    except ValueError:
+        return None, f"limit должен быть целым числом от 1 до {maximum_limit}"
+    if limit < 1 or limit > maximum_limit:
+        return None, f"limit должен быть целым числом от 1 до {maximum_limit}"
+
+    offset_raw = (params.get("offset", ["0"])[0] or "0").strip()
+    try:
+        offset = int(offset_raw)
+    except ValueError:
+        return None, "offset должен быть целым неотрицательным числом"
+    if offset < 0:
+        return None, "offset должен быть целым неотрицательным числом"
+
+    return {
+        "q": q,
+        "unread": unread,
+        "source_id": source_id,
+        "limit": limit,
+        "offset": offset,
+    }, None
+
 
 def format_display_date(value: Any) -> str:
     if not value:
@@ -1343,11 +1392,43 @@ def describe_last_result(result: dict[str, Any] | None) -> str:
     return "; ".join(parts) + "."
 
 
-def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
+def _filters_html(
+    filters: Mapping[str, Any], sources: list[Mapping[str, Any]]
+) -> str:
+    q = html.escape(str(filters.get("q") or ""), quote=True)
+    unread_checked = " checked" if filters.get("unread") else ""
+    selected_source = filters.get("source_id")
+    options = ['<option value="">Все источники</option>']
+    for row in sources:
+        source_id = int(row["id"])
+        selected = " selected" if selected_source == source_id else ""
+        name = html.escape(str(row["name"]), quote=True)
+        options.append(
+            f'<option value="{source_id}"{selected}>{name}</option>'
+        )
+    return f"""    <form id="filter-form" class="filter-bar" method="get" action="/" role="search">
+      <input id="search-input" class="search-input" type="search" name="q" value="{q}" placeholder="Поиск по статьям" aria-label="Поиск по статьям">
+      <label class="filter-check"><input id="filter-unread" type="checkbox" name="unread" value="1"{unread_checked}> Только непрочитанные</label>
+      <label class="filter-source">Источник:
+        <select id="filter-source" name="source" aria-label="Источник">{''.join(options)}</select>
+      </label>
+      <button class="secondary-button filter-submit" type="submit">Найти</button>
+    </form>"""
+
+
+def render_index(
+    articles: list[dict[str, Any]],
+    status: dict[str, Any],
+    *,
+    filters: Mapping[str, Any] | None = None,
+    sources: list[Mapping[str, Any]] | None = None,
+) -> str:
+    filters = filters or {}
     if articles:
         feed_html = "\n".join(_card_html(article) for article in articles)
     else:
         feed_html = '      <p class="empty">Статей пока нет. Нажмите «Обновить».</p>'
+    filters_html = _filters_html(filters, sources or [])
 
     return f"""<!doctype html>
 <html lang="ru">
@@ -1374,6 +1455,7 @@ def render_index(articles: list[dict[str, Any]], status: dict[str, Any]) -> str:
         <button id="refresh-btn" class="refresh-button" type="button">Обновить</button>
       </div>
     </div>
+{filters_html}
   </header>
 
   <main class="container">
@@ -1891,10 +1973,25 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             return None
         return limit
 
-    def _load_articles(self, limit: int) -> list[dict[str, Any]]:
+    def _load_articles(
+        self,
+        limit: int,
+        *,
+        query: str = "",
+        unread: bool = False,
+        source_id: int | None = None,
+        offset: int = 0,
+    ) -> list[dict[str, Any]]:
         conn = db.connect(self.server.db_path)
         try:
-            rows = db.get_articles(conn, limit)
+            rows = db.search_articles(
+                conn,
+                query=query,
+                unread=unread,
+                source_id=source_id,
+                limit=limit,
+                offset=offset,
+            )
         finally:
             conn.close()
         return [article_to_view(row) for row in rows]
@@ -1904,9 +2001,30 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
 
         if path in ("/", "/index.html"):
-            articles = self._load_articles(WEB_FEED_LIMIT)
+            filters, error = parse_article_query(parsed.query)
+            if error is not None or filters is None:
+                self._send_bytes(
+                    400,
+                    (error or "некорректные параметры").encode("utf-8"),
+                    "text/plain; charset=utf-8",
+                )
+                return
+            articles = self._load_articles(
+                filters["limit"],
+                query=filters["q"],
+                unread=filters["unread"],
+                source_id=filters["source_id"],
+                offset=filters["offset"],
+            )
+            conn = db.connect(self.server.db_path)
+            try:
+                sources = [dict(row) for row in db.get_sources(conn)]
+            finally:
+                conn.close()
             status = self.server.refresh.status()
-            body = render_index(articles, status).encode("utf-8")
+            body = render_index(
+                articles, status, filters=filters, sources=sources
+            ).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
             return
 
@@ -2059,12 +2177,26 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/articles":
-            limit = self._query_limit(parsed.query, default=WEB_FEED_LIMIT)
-            if limit is None:
-                self._send_json(400, {"error": "limit должен быть целым числом от 1 до 500"})
+            filters, error = parse_article_query(parsed.query)
+            if error is not None or filters is None:
+                self._send_json(400, {"error": error or "некорректные параметры"})
                 return
-            articles = self._load_articles(limit)
-            self._send_json(200, {"articles": articles, "count": len(articles)})
+            articles = self._load_articles(
+                filters["limit"],
+                query=filters["q"],
+                unread=filters["unread"],
+                source_id=filters["source_id"],
+                offset=filters["offset"],
+            )
+            self._send_json(
+                200,
+                {
+                    "articles": articles,
+                    "count": len(articles),
+                    "limit": filters["limit"],
+                    "offset": filters["offset"],
+                },
+            )
             return
 
         if path == "/api/status":
