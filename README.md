@@ -10,7 +10,7 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 `/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения скачиваются
 только по клику на плейсхолдер и кэшируются на диске в `image_cache/`.
 
-Текущая версия — **LowRSS v0.7.0** (`APP_VERSION` в `config.py`); она отображается в
+Текущая версия — **LowRSS v0.8.0** (`APP_VERSION` в `config.py`); она отображается в
 подвале страниц `/`, `/settings`, `/article/<id>` и возвращается в `/health` и
 `/api/status`. CI (`.github/workflows/tests.yml`) гоняет тесты и проверку JS на push
 и pull request в `main` (Python 3.11).
@@ -34,7 +34,7 @@ fetch.py              загрузка RSS, conditional GET, обновлени�
                       кэш/ретраи robots.txt, статистика, --json
 list.py               вывод последних сохранённых статей в терминал
 web.py                локальный HTTP-сервер, страницы и API (только стандартная библиотека),
-                      фильтры ленты и экспорт статей
+                      управление источниками, фильтры ленты и экспорт статей
 mcp_server.py         MCP-сервер stdio (JSON-RPC 2.0): list/get/export/search/refresh
 adapters/             адаптеры статей и комментариев: opennet.py, kodru.py, overclockers.py,
                       shazoo.py, generic.py, dom.py, _template.py
@@ -102,11 +102,11 @@ python3 web.py --host 0.0.0.0 --port 8765
 
 | Источник | RSS URL | Статус и примечание |
 |---|---|---|
-| OpenNET.ru | `https://www.opennet.ru/opennews/opennews_all_utf.rss` | Работает. Общая лента новостей в UTF-8, 40 записей. Свой адаптер статей и комментариев. |
+| OpenNET.ru | `https://www.opennet.ru/opennews/opennews_all_utf.rss` | Работает. Общая лента новостей в UTF-8, 40 записей. Свой адаптер статей и комментариев; комментарии приходят одним HTML без пагинации. |
 | Kod.ru | `https://kod.ru/rss/` | Работает. 15 записей. Свой адаптер статьи; комментариев на сайте нет (Telegram). |
-| Overclockers.ru | `https://overclockers.ru/rss/news.rss` | Работает. 20 записей; отдаёт `ETag`/`Last-Modified`, поддерживает 304. Свой адаптер статьи. |
-| Shazoo.ru | `https://shazoo.ru/feed/rss` | Работает. Atom, 20+ записей; без `ETag`/`Last-Modified`. Свой адаптер статьи. |
-| Igromania.ru | `https://www.igromania.ru/rss/news.xml` | RSS работает (30 записей), но HTML статей отдаёт HTTP 403 на моей машине; используется `generic.py`, полный текст статей недоступен. |
+| Overclockers.ru | `https://overclockers.ru/rss/news.rss` | Работает. 20 записей; отдаёт `ETag`/`Last-Modified`, поддерживает 304. Свой адаптер статьи и комментариев (статическая `/comments/read`). |
+| Shazoo.ru | `https://shazoo.ru/feed/rss` | Работает. Atom, 20+ записей; без `ETag`/`Last-Modified`. Свой адаптер статьи и комментариев (JSON `/api/threads/<id>`). |
+| Igromania.ru | `https://www.igromania.ru/rss/news.xml` | RSS-only: RSS работает (30 записей), HTML статей отдаёт HTTP 403; показывается анонс из RSS, ограничение кэшируется в БД. |
 
 Все пять источников разрешены для `User-Agent` агрегатора в `robots.txt`.
 
@@ -135,7 +135,16 @@ python3 web.py --host 0.0.0.0 --port 8765
 - Безопасное форматирование HTML статьи `content_html` (абзацы, списки, цитаты, таблицы,
   `code`/`pre`) с санитизацией опасных тегов/атрибутов через `adapters/dom.py`.
 - Комментарии и реакции: загрузка по кнопке и кэширование (`comments_json`,
-  `comments_fetched_at`), оценки OpenNET (`plus`/`minus`/`score`).
+  `comments_fetched_at`), оценки OpenNET (`plus`/`minus`/`score`). Поддержаны
+  OpenNET (все комментарии в HTML статьи, без пагинации), Overclockers.ru
+  (`comments_url` → статическая `/comments/read`) и Shazoo.ru (`comments_url` →
+  JSON `/api/threads/<id>`).
+- Управление источниками на `/settings`: добавление, изменение лимита `fetch_limit`,
+  удаление с подтверждением (`confirm=1`), экспорт/импорт OPML и JSON, бейдж
+  «отключён» при `fetch_limit=0`; удаление каскадно очищает статьи, FTS и `robots_cache`.
+- Недоступность полного текста (HTTP 403/429, запрет `robots.txt`) кэшируется в
+  `articles.article_error`: показывается анонс из RSS и ссылка на оригинал, повторное
+  открытие не обращается к сайту (Igromania.ru работает в режиме RSS-only).
 - Изображения статьи: ленивая загрузка по клику через `/api/image/<id>/<index>`,
   дисковый кэш `image_cache/` (sha256 URL + расширение), опциональный `IMAGE_PROXY_URL`,
   понятные ошибки `502`/`400`/`404` и запись в `fetch_log` (`stage='image'`).
@@ -175,11 +184,14 @@ python3 web.py --host 0.0.0.0 --port 8765
 - кнопка переключения темы, «Обновить», ссылка «Настройки источников» на `/settings`;
 - форма фильтров в шапке: поле поиска, чекбокс «Только непрочитанные», селект
   источника; состояние сохраняется в URL-query (`?q=&unread=1&source=`);
-- подвал с `LowRSS v0.7.0`.
+- подвал с `LowRSS v0.8.0`.
 
 Страница `/settings` показывает блок «Настройки источников»: для каждого источника поле
-лимита `0..50`, кнопку «Сохранить» и подсказку ставить `1` для проверки одного URL.
-Сохранение идёт через `PATCH /api/sources/<id>`.
+лимита `0..50`, кнопку «Сохранить», бейдж «отключён» при `fetch_limit=0` и кнопку
+удаления с подтверждением, а также формы добавления источника и импорта OPML/JSON,
+ссылки экспорта OPML/JSON и подсказку ставить `1` для проверки одного URL.
+Сохранение идёт через `PATCH /api/sources/<id>`, добавление — `POST /api/sources`,
+удаление — `DELETE /api/sources/<id>?confirm=1`, импорт — `POST /api/sources/import`.
 
 Страница `/article/<id>` при первом открытии скачивает HTML статьи (1 запрос, таймаут,
 User-Agent, проверка `robots.txt`), парсит адаптером по домену и сохраняет `content_text`,
@@ -192,11 +204,17 @@ User-Agent, проверка `robots.txt`), парсит адаптером по
 placeholder-картинки, «Оригинал ↗», «Экспорт (JSON / Markdown)» и блок комментариев: `N/A` при `comments_count IS NULL`,
 кнопка «Загрузить комментарии» или уже сохранённый список. `POST /api/article/<id>/comments`
 скачивает HTML, вызывает `parse_comments()` и кэширует `comments_json` / `comments_fetched_at`;
+если у адаптера есть `comments_url()`, отдельно скачивается страница/JSON комментариев
+(Overclockers.ru, Shazoo.ru). У OpenNET.ru все комментарии приходят в HTML статьи —
+пагинации нет, дополнительных запросов и объединения страниц не требуется.
 `POST /api/article/<id>/comments?force=1` перекачивает комментарии мимо кэша (кнопка
 «Обновить комментарии»). Кнопка «Обновить статью» вызывает `POST /api/article/<id>/refresh`,
-принудительно перекачивает HTML и обновляет текст/картинки/комментарии/реакции, пишет
-`[ARTICLE] ...: обновлено`; при ошибке возвращает `502` и пишет запись в `fetch_log`
-(`stage='article'`). Ссылка «К комментариям» и якорь `#comments` плавно прокручивают к блоку.
+принудительно перекачивает HTML (одна попытка, без ретраев) и обновляет
+текст/картинки/комментарии/реакции, пишет `[ARTICLE] ...: обновлено`; при ошибке
+возвращает `502` и пишет запись в `fetch_log` (`stage='article'`). Если сайт ответил
+403/429 или запретил `robots.txt`, причина кэшируется в `article_error`, показывается
+сохранённый анонс из RSS и ссылка «Открыть оригинал ↗». Ссылка «К комментариям» и
+якорь `#comments` плавно прокручивают к блоку.
 Картинки показываются как кликабельные кнопки-плейсхолдеры (`data-image-index`).
 Клик запрашивает `GET /api/image/<id>/<index>`, показывает «Загрузка…», затем подменяет
 плейсхолдер на `<img>`; при ошибке выводит сообщение, не ломая страницу.
@@ -221,7 +239,7 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
-| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.7.0"}` |
+| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.8.0"}` |
 | GET | `/favicon.ico` | `204 No Content` (без 404 в логе) |
 | GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
@@ -231,8 +249,12 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | GET | `/api/log?limit=N` | Последние записи `fetch_log` (по умолчанию 50) |
 | GET | `/api/netstat` | Скорость сети: `rx_bps`, `tx_bps`, `rx_kib_s`, `tx_kib_s` |
 | GET | `/api/sources` | Список источников с `fetch_limit`, `etag`, `last_modified` |
+| POST | `/api/sources` | Добавить источник `{name, rss_url, site_url?, fetch_limit?}`; `201`, дубль `rss_url` — `409` |
 | PATCH | `/api/sources/<id>` | Сохранить `{"fetch_limit": 0..50}`; `400` при ошибке, `404` для неизвестного id |
 | POST | `/api/sources/<id>/limit` | То же, что `PATCH /api/sources/<id>` (алиас) |
+| DELETE | `/api/sources/<id>?confirm=1` | Удалить источник с каскадной очисткой статей, FTS и `robots_cache`; без `confirm=1` — `400` |
+| GET | `/api/sources/export?format=opml\|json` | Экспорт источников (по умолчанию JSON) с `Content-Disposition: attachment` |
+| POST | `/api/sources/import?format=opml\|json` | Импорт OPML/JSON (raw или multipart-файл); отчёт `added`/`duplicates`/`skipped`/`errors` |
 | POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `?force=1` — перезагрузка; `200` JSON с `comments` |
 | POST | `/api/article/<id>/refresh` | Принудительно перекачать HTML статьи; `200` JSON, при ошибке `502` + `fetch_log` |
 | GET | `/api/article/<id>/export?format=json\|markdown` | Экспорт статьи для ИИ-агента; по умолчанию `markdown`, ошибка формата — `400` |
@@ -330,6 +352,7 @@ CREATE TABLE articles (
     reactions_json      TEXT NOT NULL DEFAULT '{}',
     comments_json       TEXT,
     article_fetched_at  TEXT,
+    article_error       TEXT,
     comments_fetched_at TEXT,
     metadata_updated_at TEXT,
     is_read             INTEGER NOT NULL DEFAULT 0 CHECK (is_read IN (0, 1)),
@@ -349,7 +372,7 @@ CREATE TABLE fetch_log (
     id                  INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at          TEXT NOT NULL,
     source              TEXT NOT NULL,
-    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image')),
+    stage               TEXT NOT NULL CHECK (stage IN ('robots', 'rss', 'image', 'article')),
     error               TEXT NOT NULL,
     used_fallback_cache INTEGER NOT NULL DEFAULT 0
                             CHECK (used_fallback_cache IN (0, 1))
@@ -379,11 +402,14 @@ parse_article(html, url) -> {
     "reactions_json": str,        # JSON-строка, как в БД
 }
 parse_comments(html, url) -> list[dict] | None  # None — комментарии не поддерживаются
+comments_url(html, url) -> str | None          # опционально: отдельная страница/JSON комментариев
 ```
 
 Выбор адаптера — по домену URL (`adapters.get_adapter(url)`), для остальных источников
 работает `generic.py`. Существующие адаптеры: `opennet.py`, `kodru.py`,
 `overclockers.py`, `shazoo.py`; шаблон нового — `adapters/_template.py`.
+`comments_url()` реализован у `overclockers.py` (статическая `/comments/read`) и
+`shazoo.py` (JSON `/api/threads/<id>`); у `opennet.py` комментарии уже в HTML статьи.
 
 ## Счётчик скорости сети
 
@@ -450,24 +476,27 @@ python3 -m unittest -v test_fetch test_web test_adapters test_validator test_mcp
 node --check static/app.js
 ```
 
-Сейчас это **91 тест**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
+Сейчас это **101 тест**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
 (`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag`/`last_modified`),
 дедупликацию, обновление RSS-метаданных без сброса текста/комментариев/`is_read`,
 ретраи сетевых ошибок RSS, robots.txt (запрет, 404), свежий кэш, ретраи и fallback
 на старый кэш, запись в `fetch_log`. `test_web.py` поднимает настоящий
 `ThreadingHTTPServer` на `127.0.0.1:0` с временной БД, фейковым runner и HTTP-клиентом:
-`/`, `/settings`, `/health` (с `version`), `/api/status` (с `version`),
-`/article/<id>`, комментарии (включая `?force=1`), обновление статьи
+`/`, `/settings` (включая добавление, импорт/экспорт, удаление источников и бейдж
+«отключён»), `/health` (с `version`), `/api/status` (с `version`),
+`/article/<id>`, комментарии OpenNET/Overclockers (включая `?force=1`), обновление статьи
 (`POST /api/article/<id>/refresh`, `502` + `fetch_log`), ретраи загрузки статьи,
+блокировку Igromania (`403`/`robots.txt` → RSS-анонс и кэширование недоступности),
 экспорт JSON/Markdown (`/api/article/<id>/export`), пометку устаревания,
 `/api/articles`, `/api/refresh` (202/409), `/api/log`, `/api/netstat`, read/unread,
 `/api/articles/read-all`, санитизацию HTML, TTY-логгер, тему, `/api/image/<id>/<index>`
 (кэш без сети, загрузка, прокси/fallback, `502` + `fetch_log` `stage='image'`, запрет
 чужих/внутренних URL), `Cache-Control`, `/favicon.ico` (204), `[NEW]` в `list.py`,
-версию `0.7.0`, настройки `settings`, FTS-индекс (вставка/метаданные/текст/комментарии,
+версию `0.8.0`, настройки `settings`, FTS-индекс (вставка/метаданные/текст/комментарии,
 backfill), фильтры `?q=&unread=1&source=`, экранирование спецсимволов FTS, форму
 фильтров в `/` и миграцию `fetch_log`/`metadata_updated_at`.
-`test_adapters.py` проверяет парсеры на фикстурах. `test_validator.py` проверяет
+`test_adapters.py` проверяет парсеры на фикстурах, включая одностраничные комментарии
+OpenNET без дублей и комментарии Overclockers/Shazoo. `test_validator.py` проверяет
 валидатор адаптеров. `test_mcp.py` проверяет `initialize`, `tools/list`, `tools/call`
 (`export_article` markdown/json, `list_articles`, `search_articles`, `get_article`,
 `refresh` с подменой раннера) и stdio-протокол без сети. Реальная сеть в тестах не
@@ -480,11 +509,13 @@ backfill), фильтры `?q=&unread=1&source=`, экранирование с�
 
 ## Известные ограничения
 
-- У Igromania.ru HTML статей отдаёт HTTP 403 на моей машине — RSS сохраняется, полный
-  текст статей не загружается.
+- У Igromania.ru HTML статей отдаёт HTTP 403 на моей машине — источник работает в
+  режиме RSS-only: RSS сохраняется, показывается анонс, ограничение кэшируется.
 - В RSS нет комментариев и реакций: до открытия статьи `comments_count` может быть `NULL`,
   `reactions_json` — `{}`. После загрузки OpenNET уточняет число комментариев и оценки.
-- У Kod.ru, Overclockers.ru и Shazoo.ru комментарии на сайте не парсятся (`N/A`).
+- У Kod.ru комментариев на сайте нет (Telegram); OpenNET/Overclockers/Shazoo парсятся
+  по кнопке «Загрузить комментарии» (у OpenNET все комментарии в одном HTML без
+  пагинации, у Overclockers — статическая `/comments/read`, у Shazoo — JSON `/api/threads/<id>`).
 - Изображения скачиваются только по клику на плейсхолдер; SVG не поддерживается,
   а при повторном клике файл берётся из `image_cache/` без сети.
 - Метаданные существующих статей обновляются из RSS, но полный текст/комментарии

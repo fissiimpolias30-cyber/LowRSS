@@ -2542,18 +2542,18 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(body, b"")
 
-    def test_version_0_7_0_in_config_health_and_changelog(self) -> None:
-        self.assertEqual(config.APP_VERSION, "0.7.0")
+    def test_version_0_8_0_in_config_health_and_changelog(self) -> None:
+        self.assertEqual(config.APP_VERSION, "0.8.0")
         status, payload = self.get_json("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload["version"], "0.7.0")
+        self.assertEqual(payload["version"], "0.8.0")
         status, status_payload = self.get_json("/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(status_payload["version"], "0.7.0")
+        self.assertEqual(status_payload["version"], "0.8.0")
         changelog = (Path(__file__).resolve().parent / "CHANGELOG.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("## [0.7.0]", changelog)
+        self.assertIn("## [0.8.0]", changelog)
 
     def test_static_and_json_cache_headers(self) -> None:
         for path in ("/static/style.css", "/static/app.js"):

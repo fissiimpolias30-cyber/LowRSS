@@ -112,6 +112,16 @@ class OpenNetAdapterTest(unittest.TestCase):
         self.assertIn("Это какой-то стёб", third["text"])
         self.assertNotIn("s_n_a2", third["text"])
 
+    def test_parse_comments_single_page_without_duplicates(self) -> None:
+        # В разметке OpenNET нет пагинации: все комментарии приходят одним HTML.
+        self.assertNotRegex(self.html, r"[?&]page=\d+")
+        comments = opennet.parse_comments(self.html, OPENNET_URL)
+        self.assertIsNotNone(comments)
+        assert comments is not None
+        ids = [comment["id"] for comment in comments]
+        self.assertEqual(len(comments), 3)
+        self.assertEqual(len(ids), len(set(ids)))
+
 
 class KodRuAdapterTest(unittest.TestCase):
     def setUp(self) -> None:
