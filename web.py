@@ -13,11 +13,15 @@ import html
 import ipaddress
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
+from email.parser import BytesParser
+from email.policy import default as email_policy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -53,6 +57,7 @@ ARTICLE_EXPORT_RE = re.compile(r"^/api/article/(\d+)/export$")
 IMAGE_PATH_RE = re.compile(r"^/api/image/(\d+)/(\d+)$")
 SOURCE_PATH_RE = re.compile(r"^/api/sources/(\d+)$")
 SOURCE_LIMIT_POST_RE = re.compile(r"^/api/sources/(\d+)/limit$")
+LOWRSS_OPML_NS = "https://lowrss.local/ns"
 MAX_ARTICLE_BYTES = 5 * 1024 * 1024
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 CONTENT_TYPE_BY_EXT = {
@@ -1482,15 +1487,298 @@ def render_index(
 
 
 def source_to_dict(row: Mapping[str, Any]) -> dict[str, Any]:
+    fetch_limit = int(row["fetch_limit"])
     return {
         "id": int(row["id"]),
         "name": row["name"],
         "rss_url": row["rss_url"],
         "site_url": row["site_url"],
-        "fetch_limit": int(row["fetch_limit"]),
+        "fetch_limit": fetch_limit,
+        "disabled": fetch_limit == 0,
         "etag": row["etag"],
         "last_modified": row["last_modified"],
     }
+
+
+def _valid_http_url(value: str) -> bool:
+    if not value or any(char.isspace() for char in value):
+        return False
+    try:
+        parsed = urlparse(value)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme.lower() in ("http", "https")
+        and bool(parsed.netloc)
+        and bool(parsed.hostname)
+    )
+
+
+def _default_site_url(rss_url: str) -> str:
+    parsed = urlparse(rss_url)
+    return f"{parsed.scheme}://{parsed.netloc}/"
+
+
+def _parse_source_fetch_limit(
+    value: Any, *, allow_string: bool = False
+) -> tuple[int | None, str | None]:
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return 10, None
+    if isinstance(value, bool):
+        return None, "fetch_limit должен быть целым числом от 0 до 50"
+    if isinstance(value, str):
+        if not allow_string:
+            return None, "fetch_limit должен быть целым числом от 0 до 50"
+        try:
+            value = int(value.strip())
+        except ValueError:
+            return None, "fetch_limit должен быть целым числом от 0 до 50"
+    if not isinstance(value, int) or not 0 <= value <= 50:
+        return None, "fetch_limit должен быть целым числом от 0 до 50"
+    return value, None
+
+
+def normalize_source_input(
+    payload: Any, *, allow_string_limit: bool = False
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Проверяет и нормализует поля источника для API и импорта."""
+    if not isinstance(payload, Mapping):
+        return None, "ожидается объект источника"
+    name = str(payload.get("name") or "").strip()
+    if not name:
+        return None, "поле name обязательно"
+    if len(name) > 200:
+        return None, "name не должен быть длиннее 200 символов"
+
+    rss_url = str(payload.get("rss_url") or "").strip()
+    if not rss_url:
+        return None, "поле rss_url обязательно"
+    if not _valid_http_url(rss_url):
+        return None, "rss_url должен быть корректным http/https URL"
+
+    site_url = str(payload.get("site_url") or "").strip()
+    if site_url:
+        if not _valid_http_url(site_url):
+            return None, "site_url должен быть корректным http/https URL"
+    else:
+        site_url = _default_site_url(rss_url)
+
+    fetch_limit, error = _parse_source_fetch_limit(
+        payload.get("fetch_limit"), allow_string=allow_string_limit
+    )
+    if error is not None or fetch_limit is None:
+        return None, error or "некорректный fetch_limit"
+    return {
+        "name": name,
+        "rss_url": rss_url,
+        "site_url": site_url,
+        "fetch_limit": fetch_limit,
+    }, None
+
+
+def _source_export_items(
+    sources: list[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "name": str(row["name"]),
+            "rss_url": str(row["rss_url"]),
+            "site_url": str(row["site_url"]),
+            "fetch_limit": int(row["fetch_limit"]),
+        }
+        for row in sources
+    ]
+
+
+def build_sources_export_json(
+    sources: list[Mapping[str, Any]],
+) -> dict[str, Any]:
+    return {
+        "version": 1,
+        "exported_at": utc_now_iso(),
+        "sources": _source_export_items(sources),
+    }
+
+
+def build_sources_export_opml(sources: list[Mapping[str, Any]]) -> bytes:
+    ET.register_namespace("lowrss", LOWRSS_OPML_NS)
+    root = ET.Element("opml", {"version": "2.0"})
+    head = ET.SubElement(root, "head")
+    ET.SubElement(head, "title").text = "LowRSS sources"
+    body = ET.SubElement(root, "body")
+    for item in _source_export_items(sources):
+        ET.SubElement(
+            body,
+            "outline",
+            {
+                "type": "rss",
+                "text": item["name"],
+                "title": item["name"],
+                "xmlUrl": item["rss_url"],
+                "htmlUrl": item["site_url"],
+                f"{{{LOWRSS_OPML_NS}}}fetchLimit": str(item["fetch_limit"]),
+            },
+        )
+    ET.indent(root, space="  ")
+    body_xml = ET.tostring(root, encoding="unicode")
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n' + body_xml + "\n"
+    ).encode("utf-8")
+
+
+def _local_xml_name(name: str) -> str:
+    return name.rsplit("}", 1)[-1].lower()
+
+
+def parse_sources_import_json(
+    payload: bytes,
+) -> tuple[list[Any] | None, str | None]:
+    try:
+        text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None, "JSON должен быть в кодировке UTF-8"
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        return None, f"некорректный JSON: {exc}"
+    if isinstance(data, dict) and isinstance(data.get("sources"), list):
+        return list(data["sources"]), None
+    if isinstance(data, list):
+        return data, None
+    if isinstance(data, dict) and any(
+        key in data for key in ("rss_url", "xmlUrl", "xml_url")
+    ):
+        return [data], None
+    return None, "ожидается JSON-массив источников или объект с полем sources"
+
+
+def parse_sources_import_opml(
+    payload: bytes,
+) -> tuple[list[Any] | None, str | None]:
+    try:
+        root = ET.fromstring(payload)
+    except ET.ParseError as exc:
+        return None, f"некорректный OPML/XML: {exc}"
+    items: list[dict[str, Any]] = []
+    for outline in root.iter():
+        if _local_xml_name(outline.tag) != "outline":
+            continue
+        attrs = {
+            _local_xml_name(key): str(value)
+            for key, value in outline.attrib.items()
+        }
+        has_child_outline = any(
+            _local_xml_name(child.tag) == "outline" for child in list(outline)
+        )
+        rss_url = (
+            attrs.get("xmlurl")
+            or attrs.get("xml_url")
+            or attrs.get("rss_url")
+            or attrs.get("rssurl")
+            or ""
+        )
+        if not rss_url and has_child_outline:
+            continue
+        item: dict[str, Any] = {
+            "name": attrs.get("text")
+            or attrs.get("title")
+            or attrs.get("name")
+            or "",
+            "rss_url": rss_url,
+            "site_url": attrs.get("htmlurl")
+            or attrs.get("html_url")
+            or attrs.get("site_url")
+            or attrs.get("siteurl")
+            or "",
+        }
+        fetch_limit = attrs.get("fetchlimit") or attrs.get("fetch_limit")
+        if fetch_limit is not None:
+            item["fetch_limit"] = fetch_limit
+        items.append(item)
+    return items, None
+
+
+def _detect_source_import_format(
+    content_type: str,
+    payload: bytes,
+    filename: str | None = None,
+) -> str | None:
+    media_type = (content_type or "").split(";", 1)[0].strip().lower()
+    lower_name = (filename or "").lower()
+    if media_type in ("application/json", "text/json") or lower_name.endswith(
+        ".json"
+    ):
+        return "json"
+    if media_type in (
+        "text/x-opml",
+        "application/opml",
+        "application/xml",
+        "text/xml",
+    ) or lower_name.endswith((".opml", ".xml")):
+        return "opml"
+    stripped = payload.lstrip(b"\xef\xbb\xbf \t\r\n")
+    if stripped.startswith(b"<"):
+        return "opml"
+    if stripped.startswith((b"{", b"[")):
+        return "json"
+    return None
+
+
+def extract_multipart_file(
+    content_type: str, body: bytes
+) -> tuple[bytes | None, str | None, str | None, str | None]:
+    """Достаёт файл из multipart/form-data: (payload, filename, type, error)."""
+    if not re.search(r"boundary=", content_type or "", re.IGNORECASE):
+        return None, None, None, "не удалось определить boundary multipart-запроса"
+    header = (
+        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n"
+    ).encode("latin-1", "replace")
+    try:
+        message = BytesParser(policy=email_policy).parsebytes(header + body)
+    except Exception as exc:  # noqa: BLE001 - битый multipart не должен ронять сервер
+        return None, None, None, f"некорректный multipart-запрос: {exc}"
+    if not message.is_multipart():
+        return None, None, None, "некорректный multipart-запрос"
+    fallback: tuple[bytes, str | None, str] | None = None
+    for part in message.iter_parts():
+        if part.get_content_disposition() != "form-data":
+            continue
+        part_payload = part.get_payload(decode=True)
+        if part_payload is None:
+            continue
+        filename = part.get_filename()
+        part_type = part.get_content_type()
+        if filename:
+            return part_payload, filename, part_type, None
+        field_name = part.get_param("name", header="content-disposition")
+        if field_name in ("file", "sources", "import", "opml", "json"):
+            fallback = (part_payload, None, part_type)
+        elif fallback is None:
+            fallback = (part_payload, None, part_type)
+    if fallback is not None:
+        return fallback[0], fallback[1], fallback[2], None
+    return None, None, None, "файл не найден в multipart-запросе"
+
+
+def _normalize_import_item(item: Any) -> Any:
+    """Поддерживает алиасы полей JSON-импорта (xmlUrl/htmlUrl/title)."""
+    if not isinstance(item, Mapping):
+        return item
+    result = dict(item)
+    alias_groups = (
+        ("rss_url", ("xmlUrl", "xml_url", "rssUrl", "rssurl")),
+        ("site_url", ("htmlUrl", "html_url", "siteUrl", "siteurl")),
+        ("name", ("title", "text")),
+        ("fetch_limit", ("fetchLimit", "fetchlimit", "lowrss:fetchLimit")),
+    )
+    for target, aliases in alias_groups:
+        if result.get(target) not in (None, ""):
+            continue
+        for alias in aliases:
+            if result.get(alias) not in (None, ""):
+                result[target] = result[alias]
+                break
+    return result
 
 
 def _source_settings_html(row: Mapping[str, Any]) -> str:
@@ -1499,9 +1787,15 @@ def _source_settings_html(row: Mapping[str, Any]) -> str:
     rss_url = html.escape(str(row["rss_url"]), quote=True)
     site_url = html.escape(str(row["site_url"]), quote=True)
     fetch_limit = int(row["fetch_limit"])
-    return f"""      <form class="source-limit-form" data-source-id="{source_id}">
+    disabled = fetch_limit == 0
+    row_class = "source-limit-form is-disabled" if disabled else "source-limit-form"
+    badge_hidden = "" if disabled else " hidden"
+    return f"""      <form class="{row_class}" data-source-id="{source_id}">
         <div class="source-info">
-          <strong class="source-name">{name}</strong>
+          <div class="source-name-row">
+            <strong class="source-name">{name}</strong>
+            <span class="source-disabled-badge"{badge_hidden}>отключён</span>
+          </div>
           <a class="source-url" href="{rss_url}" target="_blank" rel="noopener noreferrer">{rss_url}</a>
           <span class="source-site">Сайт: <a href="{site_url}" target="_blank" rel="noopener noreferrer">{site_url}</a></span>
         </div>
@@ -1509,6 +1803,7 @@ def _source_settings_html(row: Mapping[str, Any]) -> str:
           <input class="source-limit-input" type="number" name="fetch_limit" min="0" max="50" step="1" value="{fetch_limit}" required>
         </label>
         <button class="refresh-button" type="submit">Сохранить</button>
+        <button class="delete-source-button" type="button" data-source-id="{source_id}" data-source-name="{name}">Удалить</button>
         <span class="source-limit-status" role="status"></span>
       </form>"""
 
@@ -1550,6 +1845,40 @@ def render_settings(sources: list[Mapping[str, Any]]) -> str:
       <div class="settings-list">
 {rows_html}
       </div>
+    </section>
+
+    <section class="settings-panel" aria-label="Добавление источника">
+      <h2 class="settings-section-title">Добавить источник</h2>
+      <form id="add-source-form" class="source-add-form">
+        <label class="source-form-field">Название
+          <input class="source-form-input" type="text" name="name" maxlength="200" placeholder="Например, Example News" required>
+        </label>
+        <label class="source-form-field">RSS URL
+          <input class="source-form-input" type="url" name="rss_url" placeholder="https://example.com/rss.xml" required>
+        </label>
+        <label class="source-form-field">URL сайта (необязательно)
+          <input class="source-form-input" type="url" name="site_url" placeholder="https://example.com/">
+        </label>
+        <label class="source-form-field">Записей на запуск
+          <input class="source-form-input source-limit-input" type="number" name="fetch_limit" min="0" max="50" step="1" value="10" required>
+        </label>
+        <div class="source-form-actions">
+          <button class="refresh-button" type="submit">Добавить источник</button>
+          <span id="add-source-status" class="source-limit-status" role="status"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="settings-panel" aria-label="Экспорт и импорт источников">
+      <h2 class="settings-section-title">Экспорт и импорт</h2>
+      <p class="settings-note">Экспорт списка источников: <a href="/api/sources/export?format=opml">OPML</a> · <a href="/api/sources/export?format=json">JSON</a>.</p>
+      <form id="import-sources-form" class="source-import-form">
+        <label class="source-form-field">Файл OPML или JSON
+          <input id="import-sources-file" class="source-form-input" type="file" name="file" accept=".opml,.xml,.json,text/xml,application/xml,application/json,text/x-opml">
+        </label>
+        <button class="refresh-button" type="submit">Импортировать</button>
+      </form>
+      <div id="import-sources-report" class="import-report" role="status"></div>
     </section>
   </main>
 
@@ -1959,6 +2288,276 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             },
         )
 
+    def _handle_add_source(self, body: bytes) -> None:
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(
+                400,
+                {"error": "ожидается JSON-объект источника"},
+            )
+            return
+        data, error = normalize_source_input(payload)
+        if error is not None or data is None:
+            self._send_json(400, {"error": error or "некорректные данные источника"})
+            return
+        conn = db.connect(self.server.db_path)
+        try:
+            duplicate_message = "Источник с таким rss_url уже существует"
+            if (
+                db.get_source_by_rss_url(conn, str(data["rss_url"]))
+                is not None
+            ):
+                self._send_json(
+                    409,
+                    {
+                        "error": duplicate_message,
+                        "message": duplicate_message,
+                        "field": "rss_url",
+                        "rss_url": data["rss_url"],
+                    },
+                )
+                return
+            try:
+                row = db.create_source(
+                    conn,
+                    name=str(data["name"]),
+                    rss_url=str(data["rss_url"]),
+                    site_url=str(data["site_url"]),
+                    fetch_limit=int(data["fetch_limit"]),
+                )
+            except sqlite3.IntegrityError:
+                self._send_json(
+                    409,
+                    {
+                        "error": duplicate_message,
+                        "message": duplicate_message,
+                        "field": "rss_url",
+                        "rss_url": data["rss_url"],
+                    },
+                )
+                return
+            source = source_to_dict(row)
+        finally:
+            conn.close()
+        self._send_json(201, {"ok": True, "source": source})
+
+    def _handle_delete_source(self, source_id: int, query: str) -> None:
+        params = parse_qs(query, keep_blank_values=True)
+        confirmed = any(
+            str(value).strip().lower() in FILTER_TRUE_VALUES
+            for value in params.get("confirm", [])
+        )
+        if not confirmed:
+            self._send_json(
+                400,
+                {
+                    "error": "для удаления источника нужен параметр confirm=1",
+                    "source_id": source_id,
+                },
+            )
+            return
+        conn = db.connect(self.server.db_path)
+        try:
+            row = db.get_source(conn, source_id)
+            if row is None:
+                self._send_json(
+                    404, {"error": "source not found", "source_id": source_id}
+                )
+                return
+            source = source_to_dict(row)
+            removed = db.delete_source(conn, source_id)
+        finally:
+            conn.close()
+        if removed is None:
+            self._send_json(
+                404, {"error": "source not found", "source_id": source_id}
+            )
+            return
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                "source_id": source_id,
+                "source": source,
+                "deleted": {
+                    "articles": removed["articles"],
+                    "fts_rows": removed["fts_rows"],
+                    "robots_cache": removed["robots_cache"],
+                },
+            },
+        )
+
+    def _handle_export_sources(self, query: str) -> None:
+        params = parse_qs(query, keep_blank_values=True)
+        values = params.get("format", [])
+        export_format = (
+            values[0].strip().lower() if values and values[0].strip() else "json"
+        )
+        if export_format not in ("opml", "json"):
+            self._send_json(
+                400, {"error": "format должен быть opml или json"}
+            )
+            return
+        conn = db.connect(self.server.db_path)
+        try:
+            sources = [dict(row) for row in db.get_sources(conn)]
+        finally:
+            conn.close()
+        if export_format == "json":
+            payload = build_sources_export_json(sources)
+            body = (
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+            ).encode("utf-8")
+            self._send_bytes(
+                200,
+                body,
+                "application/json; charset=utf-8",
+                extra_headers={
+                    "Content-Disposition": 'attachment; filename="lowrss-sources.json"'
+                },
+            )
+            return
+        body = build_sources_export_opml(sources)
+        self._send_bytes(
+            200,
+            body,
+            "text/x-opml; charset=utf-8",
+            extra_headers={
+                "Content-Disposition": 'attachment; filename="lowrss-sources.opml"'
+            },
+        )
+
+    def _handle_import_sources(
+        self, content_type: str, body: bytes, query: str
+    ) -> None:
+        payload = body
+        filename: str | None = None
+        effective_type = content_type
+        if content_type.lower().startswith("multipart/form-data"):
+            (
+                file_payload,
+                filename,
+                part_type,
+                error,
+            ) = extract_multipart_file(content_type, body)
+            if error is not None or file_payload is None:
+                self._send_json(
+                    400, {"error": error or "файл не найден в запросе"}
+                )
+                return
+            payload = file_payload
+            effective_type = part_type or ""
+        if not payload:
+            self._send_json(400, {"error": "пустое тело импорта"})
+            return
+
+        params = parse_qs(query, keep_blank_values=True)
+        values = params.get("format", [])
+        import_format = (
+            values[0].strip().lower() if values and values[0].strip() else ""
+        )
+        if import_format and import_format not in ("opml", "json"):
+            self._send_json(
+                400, {"error": "format должен быть opml или json"}
+            )
+            return
+        if not import_format:
+            import_format = (
+                _detect_source_import_format(
+                    effective_type, payload, filename
+                )
+                or ""
+            )
+        if import_format == "json":
+            items, parse_error = parse_sources_import_json(payload)
+        elif import_format == "opml":
+            items, parse_error = parse_sources_import_opml(payload)
+        else:
+            self._send_json(
+                400,
+                {
+                    "error": "не удалось определить формат импорта: "
+                    "ожидается OPML или JSON"
+                },
+            )
+            return
+        if parse_error is not None or items is None:
+            self._send_json(
+                400, {"error": parse_error or "не удалось разобрать импорт"}
+            )
+            return
+
+        added: list[dict[str, Any]] = []
+        duplicates = 0
+        errors: list[dict[str, Any]] = []
+        seen_rss_urls: set[str] = set()
+        conn = db.connect(self.server.db_path)
+        try:
+            for index, raw_item in enumerate(items, start=1):
+                item = _normalize_import_item(raw_item)
+                data, item_error = normalize_source_input(
+                    item, allow_string_limit=True
+                )
+                if item_error is not None or data is None:
+                    errors.append(
+                        {
+                            "index": index,
+                            "error": item_error or "некорректные данные источника",
+                        }
+                    )
+                    continue
+                rss_url = str(data["rss_url"])
+                if (
+                    rss_url in seen_rss_urls
+                    or db.get_source_by_rss_url(conn, rss_url) is not None
+                ):
+                    duplicates += 1
+                    seen_rss_urls.add(rss_url)
+                    continue
+                try:
+                    row = db.create_source(
+                        conn,
+                        name=str(data["name"]),
+                        rss_url=rss_url,
+                        site_url=str(data["site_url"]),
+                        fetch_limit=int(data["fetch_limit"]),
+                    )
+                except sqlite3.IntegrityError:
+                    duplicates += 1
+                    seen_rss_urls.add(rss_url)
+                    continue
+                except Exception as exc:  # noqa: BLE001 - ошибка строки в отчёт
+                    errors.append(
+                        {
+                            "index": index,
+                            "rss_url": rss_url,
+                            "error": str(exc),
+                        }
+                    )
+                    continue
+                seen_rss_urls.add(rss_url)
+                added.append(source_to_dict(row))
+        finally:
+            conn.close()
+
+        report = {
+            "total": len(items),
+            "added": len(added),
+            "duplicates": duplicates,
+            "skipped": duplicates,
+            "errors": errors,
+        }
+        self._send_json(
+            200,
+            {
+                "ok": True,
+                **report,
+                "report": report,
+                "sources": added,
+            },
+        )
+
     def _query_limit(
         self, query: str, *, default: int, maximum: int = 500
     ) -> int | None:
@@ -2045,6 +2644,10 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             finally:
                 conn.close()
             self._send_json(200, {"sources": sources, "count": len(sources)})
+            return
+
+        if path == "/api/sources/export":
+            self._handle_export_sources(parsed.query)
             return
 
         if path == "/health":
@@ -2251,6 +2854,16 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_not_found(parsed.path)
 
+    def do_DELETE(self) -> None:
+        parsed = urlparse(self.path)
+        source_match = SOURCE_PATH_RE.match(parsed.path)
+        if source_match:
+            self._handle_delete_source(
+                int(source_match.group(1)), parsed.query
+            )
+            return
+        self._send_not_found(parsed.path)
+
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
         body = self._read_optional_body()
@@ -2258,6 +2871,18 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
         source_limit_match = SOURCE_LIMIT_POST_RE.match(parsed.path)
         if source_limit_match:
             self._update_source_limit(int(source_limit_match.group(1)), body)
+            return
+
+        if parsed.path == "/api/sources":
+            self._handle_add_source(body)
+            return
+
+        if parsed.path == "/api/sources/import":
+            self._handle_import_sources(
+                self.headers.get("Content-Type", ""),
+                body,
+                parsed.query,
+            )
             return
 
         comments_match = ARTICLE_COMMENTS_RE.match(parsed.path)

@@ -977,3 +977,138 @@ body {
   color: var(--muted);
   font-size: 0.82rem;
 }
+
+.source-limit-status.is-error,
+.import-report.is-error {
+  color: var(--error-text);
+}
+
+.source-name-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.source-disabled-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.05rem 0.5rem;
+  border: 1px solid var(--disabled-border);
+  border-radius: 999px;
+  background: var(--disabled-bg);
+  color: var(--disabled-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.source-disabled-badge[hidden] {
+  display: none;
+}
+
+.source-limit-form.is-disabled {
+  border-color: var(--disabled-border);
+  border-left: 4px solid var(--disabled-text);
+}
+
+.delete-source-button {
+  padding: 0.42rem 0.75rem;
+  border: 1px solid var(--error-border);
+  border-radius: 8px;
+  background: var(--error-bg);
+  color: var(--error-text);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.delete-source-button:hover:not(:disabled) {
+  border-color: var(--error-text);
+}
+
+.delete-source-button:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.delete-source-button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.settings-section-title {
+  margin: 1.5rem 0 0.6rem;
+  font-size: 1.05rem;
+}
+
+.source-add-form,
+.source-import-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.source-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.source-form-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.42rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-alt);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.88rem;
+}
+
+.source-form-input:focus-visible {
+  outline: 3px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.source-add-form .source-limit-input {
+  width: 5.5rem;
+}
+
+.source-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+  flex: 1 1 100%;
+}
+
+.import-report {
+  margin-top: 0.75rem;
+  color: var(--muted);
+  font-size: 0.88rem;
+}
+
+.import-report-summary {
+  margin: 0 0 0.35rem;
+  color: var(--text);
+}
+
+.import-report-errors {
+  margin: 0.25rem 0 0.5rem;
+  padding-left: 1.25rem;
+  color: var(--error-text);
+}
+
+.import-reload-button {
+  margin-top: 0.35rem;
+}

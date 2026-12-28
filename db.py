@@ -7,6 +7,7 @@ import re
 import sqlite3
 from pathlib import Path
 from typing import Iterable, Mapping
+from urllib.parse import urlparse
 
 from config import DEFAULT_DB, SOURCES
 
@@ -328,6 +329,132 @@ def get_source(conn: sqlite3.Connection, source_id: int) -> sqlite3.Row | None:
         """,
         (source_id,),
     ).fetchone()
+
+
+def get_source_by_rss_url(
+    conn: sqlite3.Connection, rss_url: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT id, name, rss_url, site_url, fetch_limit, etag, last_modified
+        FROM sources
+        WHERE rss_url = ?
+        """,
+        (rss_url,),
+    ).fetchone()
+
+
+def create_source(
+    conn: sqlite3.Connection,
+    *,
+    name: str,
+    rss_url: str,
+    site_url: str,
+    fetch_limit: int = 10,
+) -> sqlite3.Row:
+    """Создаёт источник. При дубле rss_url поднимает sqlite3.IntegrityError."""
+    if (
+        isinstance(fetch_limit, bool)
+        or not isinstance(fetch_limit, int)
+        or not 0 <= fetch_limit <= 50
+    ):
+        raise ValueError("fetch_limit должен быть целым числом от 0 до 50")
+    with conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO sources (name, rss_url, site_url, fetch_limit)
+            VALUES (?, ?, ?, ?)
+            """,
+            (name, rss_url, site_url, fetch_limit),
+        )
+        row = conn.execute(
+            """
+            SELECT id, name, rss_url, site_url, fetch_limit, etag, last_modified
+            FROM sources
+            WHERE id = ?
+            """,
+            (int(cursor.lastrowid),),
+        ).fetchone()
+    if row is None:
+        raise sqlite3.IntegrityError("источник не создан")
+    return row
+
+
+def _url_host(value: object) -> str:
+    try:
+        return (urlparse(str(value or "")).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def delete_source(
+    conn: sqlite3.Connection, source_id: int
+) -> dict[str, int] | None:
+    """Удаляет источник, его статьи и строки FTS. None — источник не найден.
+
+    Записи robots_cache удаляются только для хостов, которые больше не
+    используются оставшимися источниками.
+    """
+    source = get_source(conn, source_id)
+    if source is None:
+        return None
+    with conn:
+        article_ids = [
+            int(row["id"])
+            for row in conn.execute(
+                "SELECT id FROM articles WHERE source_id = ?", (source_id,)
+            ).fetchall()
+        ]
+        fts_deleted = 0
+        for article_id in article_ids:
+            existed = (
+                conn.execute(
+                    "SELECT 1 FROM articles_fts WHERE rowid = ?", (article_id,)
+                ).fetchone()
+                is not None
+            )
+            conn.execute(
+                "DELETE FROM articles_fts WHERE rowid = ?", (article_id,)
+            )
+            if existed:
+                fts_deleted += 1
+        cursor = conn.execute(
+            "DELETE FROM articles WHERE source_id = ?", (source_id,)
+        )
+        articles_deleted = max(0, int(cursor.rowcount or 0))
+        conn.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+
+        removed_hosts = {
+            _url_host(source["rss_url"]),
+            _url_host(source["site_url"]),
+        }
+        removed_hosts.discard("")
+        remaining_hosts: set[str] = set()
+        for row in conn.execute(
+            "SELECT rss_url, site_url FROM sources"
+        ).fetchall():
+            remaining_hosts.add(_url_host(row["rss_url"]))
+            remaining_hosts.add(_url_host(row["site_url"]))
+        remaining_hosts.discard("")
+        stale_hosts = removed_hosts - remaining_hosts
+
+        robots_deleted = 0
+        if stale_hosts:
+            for row in conn.execute(
+                "SELECT robots_url FROM robots_cache"
+            ).fetchall():
+                robots_url = str(row["robots_url"])
+                if _url_host(robots_url) in stale_hosts:
+                    cursor = conn.execute(
+                        "DELETE FROM robots_cache WHERE robots_url = ?",
+                        (robots_url,),
+                    )
+                    robots_deleted += max(0, int(cursor.rowcount or 0))
+    return {
+        "articles": articles_deleted,
+        "fts_rows": fts_deleted,
+        "robots_cache": robots_deleted,
+    }
 
 
 def update_source_limit(

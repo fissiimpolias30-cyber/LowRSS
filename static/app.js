@@ -658,7 +658,8 @@
 
   function setupSourceSettings() {
     const forms = document.querySelectorAll(".source-limit-form");
-    if (!forms.length) {
+    const deleteButtons = document.querySelectorAll(".delete-source-button");
+    if (!forms.length && !deleteButtons.length) {
       return;
     }
     forms.forEach(function (form) {
@@ -689,7 +690,14 @@
             }
           );
           const saved = data && data.fetch_limit;
-          status.textContent = "Сохранено: " + (saved === undefined ? value : saved);
+          const savedValue = saved === undefined ? value : saved;
+          status.textContent = "Сохранено: " + savedValue;
+          const disabled = Number(savedValue) === 0;
+          form.classList.toggle("is-disabled", disabled);
+          const badge = form.querySelector(".source-disabled-badge");
+          if (badge) {
+            badge.hidden = !disabled;
+          }
         } catch (error) {
           status.textContent = "Ошибка: " + error.message;
         } finally {
@@ -698,6 +706,208 @@
           }
         }
       });
+    });
+
+    deleteButtons.forEach(function (button) {
+      button.addEventListener("click", async function () {
+        const sourceId = button.dataset.sourceId;
+        const sourceName = button.dataset.sourceName || sourceId;
+        if (
+          !window.confirm(
+            "Точно удалить источник «" + sourceName + "» и все его статьи?"
+          )
+        ) {
+          return;
+        }
+        const form =
+          typeof button.closest === "function"
+            ? button.closest(".source-limit-form")
+            : null;
+        const status = form
+          ? form.querySelector(".source-limit-status")
+          : null;
+        button.disabled = true;
+        if (status) {
+          status.textContent = "Удаление…";
+        }
+        try {
+          await getJson(
+            "/api/sources/" +
+              encodeURIComponent(String(sourceId)) +
+              "?confirm=1",
+            { method: "DELETE" }
+          );
+          window.location.reload();
+        } catch (error) {
+          button.disabled = false;
+          if (status) {
+            status.textContent = "Ошибка: " + error.message;
+          }
+        }
+      });
+    });
+  }
+
+  function setupAddSourceForm() {
+    const form = document.getElementById("add-source-form");
+    if (!form) {
+      return;
+    }
+    const status = document.getElementById("add-source-status");
+    const submit = form.querySelector('button[type="submit"]');
+    function showStatus(text, isError) {
+      if (!status) {
+        return;
+      }
+      status.textContent = text;
+      status.classList.toggle("is-error", Boolean(isError));
+    }
+    form.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const data = new FormData(form);
+      const payload = {
+        name: String(data.get("name") || "").trim(),
+        rss_url: String(data.get("rss_url") || "").trim(),
+        site_url: String(data.get("site_url") || "").trim(),
+        fetch_limit: Number(data.get("fetch_limit")),
+      };
+      if (!payload.name) {
+        showStatus("Укажите название источника", true);
+        return;
+      }
+      if (!payload.rss_url) {
+        showStatus("Укажите RSS URL", true);
+        return;
+      }
+      if (
+        !Number.isInteger(payload.fetch_limit) ||
+        payload.fetch_limit < 0 ||
+        payload.fetch_limit > 50
+      ) {
+        showStatus("Введите целое число от 0 до 50", true);
+        return;
+      }
+      if (submit) {
+        submit.disabled = true;
+      }
+      showStatus("Добавление…", false);
+      try {
+        const response = await getJson("/api/sources", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        showStatus(
+          "Источник добавлен: " +
+            ((response && response.source && response.source.name) ||
+              payload.name),
+          false
+        );
+        form.reset();
+        window.location.reload();
+      } catch (error) {
+        showStatus("Ошибка: " + error.message, true);
+      } finally {
+        if (submit) {
+          submit.disabled = false;
+        }
+      }
+    });
+  }
+
+  function setupImportSourcesForm() {
+    const form = document.getElementById("import-sources-form");
+    if (!form) {
+      return;
+    }
+    const fileInput = document.getElementById("import-sources-file");
+    const reportBox = document.getElementById("import-sources-report");
+    const submit = form.querySelector('button[type="submit"]');
+    function renderReport(data) {
+      if (!reportBox) {
+        return;
+      }
+      reportBox.textContent = "";
+      const report = (data && data.report) || data || {};
+      const summary = makeElement(
+        "p",
+        "import-report-summary",
+        "Добавлено: " +
+          String(report.added || 0) +
+          ", дублей пропущено: " +
+          String(
+            report.duplicates === undefined
+              ? report.skipped || 0
+              : report.duplicates
+          ) +
+          ", ошибок: " +
+          String((report.errors || []).length)
+      );
+      reportBox.appendChild(summary);
+      const errors = Array.isArray(report.errors) ? report.errors : [];
+      if (errors.length > 0) {
+        const list = document.createElement("ul");
+        list.className = "import-report-errors";
+        errors.forEach(function (item) {
+          const row = document.createElement("li");
+          const index = item && item.index !== undefined ? item.index : "?";
+          const message = (item && item.error) || "неизвестная ошибка";
+          row.textContent = "Строка " + index + ": " + message;
+          list.appendChild(row);
+        });
+        reportBox.appendChild(list);
+      }
+      if (Number(report.added || 0) > 0) {
+        const reload = makeElement(
+          "button",
+          "secondary-button import-reload-button",
+          "Обновить список источников"
+        );
+        reload.type = "button";
+        reload.addEventListener("click", function () {
+          window.location.reload();
+        });
+        reportBox.appendChild(reload);
+      }
+    }
+    form.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const file =
+        fileInput && fileInput.files && fileInput.files.length > 0
+          ? fileInput.files[0]
+          : null;
+      if (!file) {
+        renderReport({
+          added: 0,
+          duplicates: 0,
+          errors: [{ index: "—", error: "выберите файл OPML или JSON" }],
+        });
+        return;
+      }
+      const body = new FormData();
+      body.append("file", file, file.name);
+      if (submit) {
+        submit.disabled = true;
+      }
+      if (reportBox) {
+        reportBox.textContent = "Импорт…";
+      }
+      try {
+        const data = await getJson("/api/sources/import", {
+          method: "POST",
+          body: body,
+        });
+        renderReport(data);
+      } catch (error) {
+        if (reportBox) {
+          reportBox.textContent = "Ошибка импорта: " + error.message;
+          reportBox.classList.add("is-error");
+        }
+      } finally {
+        if (submit) {
+          submit.disabled = false;
+        }
+      }
     });
   }
 
@@ -715,6 +925,8 @@
     setupMarkAllReadButton();
     setupFilterForm();
     setupSourceSettings();
+    setupAddSourceForm();
+    setupImportSourcesForm();
     if (feed) {
       window.addEventListener("pageshow", function (event) {
         if (event.persisted) {

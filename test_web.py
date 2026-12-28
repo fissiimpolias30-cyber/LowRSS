@@ -252,15 +252,18 @@ class WebSmokeTest(unittest.TestCase):
         body: bytes | None = None,
         *,
         port: int | None = None,
+        headers: dict[str, str] | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         connection = http.client.HTTPConnection(
             "127.0.0.1", port or self.port, timeout=5
         )
         try:
-            headers = {}
+            request_headers = dict(headers or {})
             if body is not None:
-                headers["Content-Length"] = str(len(body))
-            connection.request(method, path, body=body, headers=headers)
+                request_headers["Content-Length"] = str(len(body))
+            connection.request(
+                method, path, body=body, headers=request_headers
+            )
             response = connection.getresponse()
             payload = response.read()
             response_headers = {k.lower(): v for k, v in response.getheaders()}
@@ -387,6 +390,528 @@ class WebSmokeTest(unittest.TestCase):
         )
         self.assertEqual(status, 404)
         self.assertEqual(json.loads(raw.decode("utf-8"))["error"], "source not found")
+
+    def test_create_source_validation_and_duplicate_conflict(self) -> None:
+        payload = {
+            "name": "  Новый источник  ",
+            "rss_url": " https://new.example/rss.xml ",
+        }
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources",
+            body=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 201)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertTrue(data["ok"])
+        source = data["source"]
+        self.assertEqual(source["name"], "Новый источник")
+        self.assertEqual(source["rss_url"], "https://new.example/rss.xml")
+        self.assertEqual(source["site_url"], "https://new.example/")
+        self.assertEqual(source["fetch_limit"], 10)
+        self.assertFalse(source["disabled"])
+
+        status, data = self.get_json("/api/sources")
+        self.assertEqual(status, 200)
+        self.assertEqual(data["count"], 2)
+
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources",
+            body=json.dumps(
+                {
+                    "name": "Выключенный",
+                    "rss_url": "https://off.example/feed",
+                    "site_url": "https://off.example/news",
+                    "fetch_limit": 0,
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 201)
+        created = json.loads(raw.decode("utf-8"))["source"]
+        self.assertEqual(created["fetch_limit"], 0)
+        self.assertTrue(created["disabled"])
+        self.assertEqual(created["site_url"], "https://off.example/news")
+
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources",
+            body=json.dumps(
+                {
+                    "name": "Дубль",
+                    "rss_url": "https://new.example/rss.xml",
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 409)
+        conflict = json.loads(raw.decode("utf-8"))
+        self.assertIn("уже существует", conflict["error"])
+        self.assertEqual(conflict["field"], "rss_url")
+
+        bad_payloads = [
+            b"",
+            b"not json",
+            json.dumps({"name": "", "rss_url": "https://a.example/rss"}).encode(),
+            json.dumps({"name": "A"}).encode(),
+            json.dumps({"name": "A", "rss_url": "ftp://a.example/rss"}).encode(),
+            json.dumps({"name": "A", "rss_url": "javascript:alert(1)"}).encode(),
+            json.dumps(
+                {
+                    "name": "A",
+                    "rss_url": "https://a.example/rss",
+                    "site_url": "not-a-url",
+                }
+            ).encode(),
+            json.dumps(
+                {
+                    "name": "A",
+                    "rss_url": "https://a.example/rss",
+                    "fetch_limit": -1,
+                }
+            ).encode(),
+            json.dumps(
+                {
+                    "name": "A",
+                    "rss_url": "https://a.example/rss",
+                    "fetch_limit": 51,
+                }
+            ).encode(),
+            json.dumps(
+                {
+                    "name": "A",
+                    "rss_url": "https://a.example/rss",
+                    "fetch_limit": "10",
+                }
+            ).encode(),
+            json.dumps(
+                {
+                    "name": "A",
+                    "rss_url": "https://a.example/rss",
+                    "fetch_limit": True,
+                }
+            ).encode(),
+        ]
+        for body in bad_payloads:
+            with self.subTest(body=body):
+                status, _headers, raw = self.request(
+                    "POST",
+                    "/api/sources",
+                    body=body,
+                    headers={"Content-Type": "application/json"},
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("error", json.loads(raw.decode("utf-8")))
+
+        status, data = self.get_json("/api/sources")
+        self.assertEqual(data["count"], 3)
+
+    def test_settings_source_management_controls_and_disabled_badge(self) -> None:
+        status, _headers, body = self.request("GET", "/settings")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn('id="add-source-form"', text)
+        self.assertIn('id="import-sources-form"', text)
+        self.assertIn('/api/sources/export?format=opml', text)
+        self.assertIn('/api/sources/export?format=json', text)
+        self.assertIn("delete-source-button", text)
+        self.assertIn('data-source-name="Тест Источник"', text)
+        self.assertIn(
+            '<span class="source-disabled-badge" hidden>отключён</span>',
+            text,
+        )
+        self.assertIn("name=\"name\"", text)
+        self.assertIn("name=\"rss_url\"", text)
+        self.assertIn("name=\"site_url\"", text)
+
+        status, _headers, raw = self.request(
+            "PATCH",
+            "/api/sources/1",
+            body=b'{"fetch_limit": 0}',
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["fetch_limit"], 0)
+
+        status, _headers, body = self.request("GET", "/settings")
+        text = body.decode("utf-8")
+        self.assertIn("source-limit-form is-disabled", text)
+        self.assertIn(
+            '<span class="source-disabled-badge">отключён</span>', text
+        )
+
+    def test_delete_source_removes_articles_fts_and_robots_cache(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            source_ids = [
+                int(row["id"]) for row in db.get_sources(conn)
+            ]
+            self.assertEqual(len(source_ids), 1)
+            source1_id = source_ids[0]
+            source2_row = db.create_source(
+                conn,
+                name="Другой источник",
+                rss_url="https://other.example/rss.xml",
+                site_url="https://other.example/",
+                fetch_limit=10,
+            )
+            source2_id = int(source2_row["id"])
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": source2_id,
+                        "guid": "other-1",
+                        "url": "https://other.example/news/1",
+                        "title": "Другая новость",
+                        "summary": "Описание другой новости.",
+                        "published_at": "2026-12-24T14:00:00+00:00",
+                        "fetched_at": "2026-12-25T00:00:00+00:00",
+                        "content_text": "Текст другой новости.",
+                        "image_urls_json": "[]",
+                        "comments_count": None,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            source1_article_ids = [
+                int(row["id"])
+                for row in conn.execute(
+                    "SELECT id FROM articles WHERE source_id = ?",
+                    (source1_id,),
+                ).fetchall()
+            ]
+            self.assertEqual(len(source1_article_ids), 2)
+            other_article_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE source_id = ?",
+                    (source2_id,),
+                ).fetchone()[0]
+            )
+            fetched_at = "2026-12-25T00:00:00+00:00"
+            db.save_robots_cache(
+                conn,
+                "https://example.test/robots.txt",
+                "User-agent: *\nAllow: /",
+                fetched_at,
+            )
+            db.save_robots_cache(
+                conn,
+                "https://other.example/robots.txt",
+                "User-agent: *\nAllow: /",
+                fetched_at,
+            )
+        finally:
+            conn.close()
+
+        status, _headers, raw = self.request(
+            "DELETE", f"/api/sources/{source1_id}"
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("confirm=1", json.loads(raw.decode("utf-8"))["error"])
+
+        status, _headers, raw = self.request(
+            "DELETE", "/api/sources/999?confirm=1"
+        )
+        self.assertEqual(status, 404)
+
+        status, _headers, raw = self.request(
+            "DELETE", f"/api/sources/{source1_id}?confirm=1"
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["source_id"], source1_id)
+        self.assertEqual(data["deleted"]["articles"], 2)
+        self.assertEqual(data["deleted"]["fts_rows"], 2)
+        self.assertEqual(data["deleted"]["robots_cache"], 1)
+
+        conn = db.connect(self.db_path)
+        try:
+            self.assertIsNone(db.get_source(conn, source1_id))
+            self.assertIsNotNone(db.get_source(conn, source2_id))
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM articles WHERE source_id = ?",
+                    (source1_id,),
+                ).fetchone()[0],
+                0,
+            )
+            placeholders = ",".join("?" for _ in source1_article_ids)
+            self.assertEqual(
+                conn.execute(
+                    f"SELECT COUNT(*) FROM articles_fts WHERE rowid IN ({placeholders})",
+                    source1_article_ids,
+                ).fetchone()[0],
+                0,
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM articles_fts WHERE rowid = ?",
+                    (other_article_id,),
+                ).fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT COUNT(*) FROM articles WHERE source_id = ?",
+                    (source2_id,),
+                ).fetchone()[0],
+                1,
+            )
+            robots_urls = {
+                row["robots_url"]
+                for row in conn.execute(
+                    "SELECT robots_url FROM robots_cache"
+                ).fetchall()
+            }
+            self.assertEqual(robots_urls, {"https://other.example/robots.txt"})
+            self.assertEqual(
+                [item["title"] for item in db.search_articles(conn, query="Старая")],
+                [],
+            )
+            self.assertEqual(
+                [item["title"] for item in db.search_articles(conn, query="Другая")],
+                ["Другая новость"],
+            )
+        finally:
+            conn.close()
+
+    def test_export_sources_json_and_opml(self) -> None:
+        status, _headers, _raw = self.request(
+            "PATCH", "/api/sources/1", body=b'{"fetch_limit": 3}'
+        )
+        self.assertEqual(status, 200)
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources",
+            body=json.dumps(
+                {
+                    "name": "Второй <источник>",
+                    "rss_url": "https://second.example/feed",
+                    "site_url": "https://second.example/news/",
+                    "fetch_limit": 0,
+                }
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 201)
+
+        status, headers, raw = self.request(
+            "GET", "/api/sources/export?format=json"
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("application/json"))
+        self.assertIn("attachment", headers.get("content-disposition", ""))
+        exported = json.loads(raw.decode("utf-8"))
+        self.assertEqual(exported["version"], 1)
+        self.assertEqual(len(exported["sources"]), 2)
+        self.assertEqual(
+            exported["sources"][0],
+            {
+                "name": "Тест Источник",
+                "rss_url": "https://example.test/rss.xml",
+                "site_url": SOURCE_URL,
+                "fetch_limit": 3,
+            },
+        )
+        self.assertEqual(
+            exported["sources"][1]["name"], "Второй <источник>"
+        )
+        self.assertEqual(exported["sources"][1]["fetch_limit"], 0)
+
+        status, headers, raw = self.request(
+            "GET", "/api/sources/export?format=opml"
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/x-opml"))
+        self.assertIn("attachment", headers.get("content-disposition", ""))
+        text = raw.decode("utf-8")
+        self.assertIn("<opml", text)
+        self.assertIn('xmlUrl="https://example.test/rss.xml"', text)
+        self.assertIn('htmlUrl="https://second.example/news/"', text)
+        self.assertIn('fetchLimit="3"', text)
+        self.assertIn('fetchLimit="0"', text)
+        self.assertIn("Второй &lt;источник&gt;", text)
+
+        status, _headers, raw = self.request(
+            "GET", "/api/sources/export?format=xml"
+        )
+        self.assertEqual(status, 400)
+        self.assertIn("opml", json.loads(raw.decode("utf-8"))["error"])
+
+    def test_import_sources_json_opml_and_multipart(self) -> None:
+        json_payload = {
+            "sources": [
+                {
+                    "name": "JSON Source",
+                    "rss_url": "https://json.example/rss",
+                    "fetch_limit": "5",
+                },
+                {
+                    "name": "JSON Source 2",
+                    "rss_url": "https://json.example/rss2",
+                    "site_url": "https://json.example/news",
+                    "fetch_limit": 0,
+                },
+                {
+                    "name": "Дубль существующего",
+                    "rss_url": "https://example.test/rss.xml",
+                },
+                {
+                    "name": "Дубль в файле",
+                    "rss_url": "https://json.example/rss",
+                },
+                {
+                    "name": "Плохой URL",
+                    "rss_url": "ftp://bad.example/rss",
+                },
+                {
+                    "name": "Плохой лимит",
+                    "rss_url": "https://bad-limit.example/rss",
+                    "fetch_limit": 51,
+                },
+            ]
+        }
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources/import",
+            body=json.dumps(json_payload, ensure_ascii=False).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertTrue(data["ok"])
+        self.assertEqual(data["added"], 2)
+        self.assertEqual(data["duplicates"], 2)
+        self.assertEqual(data["skipped"], 2)
+        self.assertEqual(len(data["errors"]), 2)
+        self.assertEqual(data["report"]["added"], 2)
+        self.assertEqual(data["report"]["duplicates"], 2)
+        self.assertEqual(
+            sorted(item["error"] for item in data["errors"]),
+            sorted(
+                [
+                    "rss_url должен быть корректным http/https URL",
+                    "fetch_limit должен быть целым числом от 0 до 50",
+                ]
+            ),
+        )
+        self.assertEqual(
+            [item["name"] for item in data["sources"]],
+            ["JSON Source", "JSON Source 2"],
+        )
+        self.assertEqual(data["sources"][0]["fetch_limit"], 5)
+        self.assertEqual(data["sources"][0]["site_url"], "https://json.example/")
+        self.assertEqual(data["sources"][1]["fetch_limit"], 0)
+
+        opml_text = """<?xml version="1.0" encoding="UTF-8"?>
+<opml version="2.0" xmlns:lowrss="https://lowrss.local/ns">
+  <head><title>Test</title></head>
+  <body>
+    <outline text="Папка">
+      <outline text="OPML New" title="OPML New" type="rss" xmlUrl="https://opml.example/rss" htmlUrl="https://opml.example/" lowrss:fetchLimit="7"/>
+      <outline text="OPML Dup" type="rss" xmlUrl="https://json.example/rss"/>
+    </outline>
+    <outline text="Broken"/>
+  </body>
+</opml>
+"""
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources/import",
+            body=opml_text.encode("utf-8"),
+            headers={"Content-Type": "text/x-opml"},
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertEqual(data["added"], 1)
+        self.assertEqual(data["duplicates"], 1)
+        self.assertEqual(len(data["errors"]), 1)
+        self.assertIn("rss_url", data["errors"][0]["error"])
+        self.assertEqual(data["sources"][0]["name"], "OPML New")
+        self.assertEqual(data["sources"][0]["fetch_limit"], 7)
+
+        boundary = "----LowRSSTestBoundary"
+        file_content = json.dumps(
+            [
+                {
+                    "name": "Multipart Source",
+                    "rss_url": "https://multipart.example/feed",
+                    "fetch_limit": 4,
+                }
+            ],
+            ensure_ascii=False,
+        ).encode("utf-8")
+        multipart_body = (
+            (
+                f"--{boundary}\r\n"
+                'Content-Disposition: form-data; name="file"; '
+                'filename="sources.json"\r\n'
+                "Content-Type: application/json\r\n\r\n"
+            ).encode("utf-8")
+            + file_content
+            + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        )
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources/import",
+            body=multipart_body,
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}"
+            },
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertEqual(data["added"], 1)
+        self.assertEqual(data["duplicates"], 0)
+        self.assertEqual(data["errors"], [])
+        self.assertEqual(data["sources"][0]["name"], "Multipart Source")
+        self.assertEqual(data["sources"][0]["fetch_limit"], 4)
+
+        status, data = self.get_json("/api/sources")
+        self.assertEqual(data["count"], 5)
+        by_rss = {item["rss_url"]: item for item in data["sources"]}
+        self.assertEqual(
+            by_rss["https://multipart.example/feed"]["fetch_limit"], 4
+        )
+        self.assertEqual(by_rss["https://opml.example/rss"]["fetch_limit"], 7)
+
+        for content_type, bad_body in (
+            ("application/json", b"{not json"),
+            ("text/x-opml", b"<opml><body>"),
+            ("application/octet-stream", b"plain text"),
+        ):
+            with self.subTest(content_type=content_type):
+                status, _headers, raw = self.request(
+                    "POST",
+                    "/api/sources/import",
+                    body=bad_body,
+                    headers={"Content-Type": content_type},
+                )
+                self.assertEqual(status, 400)
+                self.assertIn("error", json.loads(raw.decode("utf-8")))
+
+        status, _headers, raw = self.request(
+            "POST",
+            "/api/sources/import",
+            body=json.dumps(
+                [
+                    {
+                        "name": "Alias Source",
+                        "xmlUrl": "https://alias.example/rss",
+                        "htmlUrl": "https://alias.example/",
+                        "fetchLimit": "6",
+                    }
+                ]
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(raw.decode("utf-8"))
+        self.assertEqual(data["added"], 1)
+        self.assertEqual(data["sources"][0]["fetch_limit"], 6)
 
     def test_health_returns_200_and_ok_json(self) -> None:
         status, headers, body = self.request("GET", "/health")
