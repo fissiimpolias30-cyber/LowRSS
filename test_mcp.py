@@ -106,7 +106,7 @@ class MCPTest(unittest.TestCase):
         self.assertEqual(result["protocolVersion"], "2025-03-26")
         self.assertIn("tools", result["capabilities"])
         self.assertEqual(result["serverInfo"]["name"], "lowrss-mcp")
-        self.assertEqual(result["serverInfo"]["version"], "0.8.0")
+        self.assertEqual(result["serverInfo"]["version"], "0.9.0")
 
         listed = self.call("tools/list")["result"]["tools"]
         names = {tool["name"] for tool in listed}
@@ -239,7 +239,7 @@ class MCPTest(unittest.TestCase):
         self.assertIn("tools", lines[0]["result"])
         self.assertEqual(lines[1]["error"]["code"], -32700)
         self.assertEqual(lines[2]["result"], {})
-        self.assertEqual(config.APP_VERSION, "0.8.0")
+        self.assertEqual(config.APP_VERSION, "0.9.0")
 
 
 if __name__ == "__main__":

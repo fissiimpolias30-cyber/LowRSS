@@ -763,6 +763,94 @@
     });
   }
 
+  function fallbackCopyText(text) {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.top = "-1000px";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch (error) {
+      copied = false;
+    }
+    document.body.removeChild(textarea);
+    if (!copied) {
+      throw new Error("буфер обмена недоступен");
+    }
+  }
+
+  async function copyTextToClipboard(text) {
+    if (
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === "function"
+    ) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (error) {
+        // Доступ к Clipboard API запрещён — используем фолбэк.
+      }
+    }
+    fallbackCopyText(text);
+  }
+
+  function setupCopyMarkdownButton() {
+    const button = document.getElementById("copy-markdown-btn");
+    if (!button) {
+      return;
+    }
+    const status = document.getElementById("copy-markdown-status");
+    const articleId = button.dataset.articleId;
+    const originalLabel = button.textContent;
+    button.addEventListener("click", async function () {
+      if (!articleId) {
+        return;
+      }
+      button.disabled = true;
+      button.textContent = "Копирование…";
+      if (status) {
+        status.textContent = "";
+        status.classList.remove("is-error");
+      }
+      try {
+        const response = await fetch(
+          "/api/article/" +
+            encodeURIComponent(String(articleId)) +
+            "/export?format=markdown",
+          { cache: "no-store" }
+        );
+        if (!response.ok) {
+          throw new Error("HTTP " + response.status);
+        }
+        const text = await response.text();
+        await copyTextToClipboard(text);
+        button.textContent = "Скопировано";
+        if (status) {
+          status.textContent = "Скопировано";
+        }
+        window.setTimeout(function () {
+          button.textContent = originalLabel;
+          if (status) {
+            status.textContent = "";
+          }
+        }, 2000);
+      } catch (error) {
+        button.textContent = originalLabel;
+        if (status) {
+          status.textContent = "Не удалось скопировать: " + error.message;
+          status.classList.add("is-error");
+        }
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
   function setupCommentsAnchor() {
     const links = document.querySelectorAll('a[href="#comments"]');
     links.forEach(function (link) {
@@ -1433,7 +1521,49 @@
     });
   }
 
+  function currentAppVersion() {
+    const script = document.querySelector('script[src^="/static/app.js"]');
+    if (!script) {
+      return "";
+    }
+    try {
+      const url = new URL(script.src, window.location.origin);
+      return url.searchParams.get("v") || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function setupServiceWorker() {
+    if (!("serviceWorker" in navigator)) {
+      return;
+    }
+    if (!window.isSecureContext) {
+      return;
+    }
+    const host = window.location.hostname;
+    const isLocal =
+      host === "localhost" || host === "127.0.0.1" || host === "::1";
+    if (window.location.protocol !== "https:" && !isLocal) {
+      return;
+    }
+    const version = currentAppVersion();
+    const swUrl =
+      "/static/sw.js" + (version ? "?v=" + encodeURIComponent(version) : "");
+    function register() {
+      navigator.serviceWorker.register(swUrl).catch(function () {
+        // Ошибка регистрации не должна ломать интерфейс.
+      });
+    }
+    if (document.readyState === "complete") {
+      register();
+    } else {
+      window.addEventListener("load", register, { once: true });
+    }
+  }
+
   async function init() {
+    setupServiceWorker();
     setupThemeToggle();
     setupFontSizeControl();
     setupKeyboardShortcuts();
@@ -1445,6 +1575,7 @@
     setupImagePlaceholders();
     setupCommentsButton();
     setupArticleRefreshButton();
+    setupCopyMarkdownButton();
     setupCommentsAnchor();
     setupMarkAllReadButton();
     setupFilterForm();

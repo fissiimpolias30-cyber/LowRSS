@@ -8,6 +8,8 @@ import hashlib
 import http.client
 import io
 import json
+import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -1588,6 +1590,152 @@ class WebSmokeTest(unittest.TestCase):
         self.assertNotIn("<table>", text)
         self.assertEqual(self.article_calls, [])
 
+    def test_article_export_download_and_copy_controls(self) -> None:
+        article_id = self._insert_cached_article(
+            guid="export-download",
+            title="Скачиваемая статья",
+            content_text="Текст для скачивания.",
+            content_html="<p>Текст для скачивания.</p>",
+            url="https://example.test/news/export-download",
+        )
+        status, headers, body = self.request(
+            "GET",
+            f"/api/article/{article_id}/export?format=markdown&download=1",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["content-type"], "text/markdown; charset=utf-8")
+        self.assertEqual(
+            headers["content-disposition"],
+            f'attachment; filename="article-{article_id}.md"',
+        )
+        self.assertIn("# Скачиваемая статья", body.decode("utf-8"))
+
+        status, headers, body = self.request(
+            "GET",
+            f"/api/article/{article_id}/export?format=json&download=1",
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        self.assertEqual(
+            headers["content-disposition"],
+            f'attachment; filename="article-{article_id}.json"',
+        )
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(payload["id"], article_id)
+        self.assertEqual(payload["title"], "Скачиваемая статья")
+
+        status, headers, _body = self.request(
+            "GET", f"/api/article/{article_id}/export?format=markdown"
+        )
+        self.assertEqual(status, 200)
+        self.assertNotIn("content-disposition", headers)
+
+        status, _headers, body = self.request("GET", f"/article/{article_id}")
+        self.assertEqual(status, 200)
+        text = body.decode("utf-8")
+        self.assertIn("Скачать Markdown", text)
+        self.assertIn("Скачать JSON", text)
+        self.assertIn("Копировать Markdown", text)
+        self.assertIn(
+            f'/api/article/{article_id}/export?format=markdown&download=1',
+            text,
+        )
+        self.assertIn(
+            f'/api/article/{article_id}/export?format=json&download=1',
+            text,
+        )
+        self.assertIn('id="copy-markdown-btn"', text)
+        self.assertIn('id="copy-markdown-status"', text)
+
+    def test_manifest_service_worker_pwa_meta_and_cache_busting(self) -> None:
+        for manifest_path in (
+            "/manifest.webmanifest",
+            "/static/manifest.webmanifest",
+        ):
+            status, headers, body = self.request("GET", manifest_path)
+            self.assertEqual(status, 200)
+            self.assertTrue(
+                headers["content-type"].startswith(
+                    "application/manifest+json"
+                )
+            )
+            manifest = json.loads(body.decode("utf-8"))
+            self.assertEqual(manifest["name"], "LowRSS")
+            self.assertEqual(manifest["short_name"], "LowRSS")
+            self.assertEqual(manifest["start_url"], "/")
+            self.assertEqual(manifest["display"], "standalone")
+            self.assertIn("background_color", manifest)
+            self.assertIn("theme_color", manifest)
+            self.assertTrue(
+                any(
+                    icon.get("src", "").startswith("/static/favicon.svg")
+                    for icon in manifest["icons"]
+                )
+            )
+
+        status, headers, body = self.request("GET", "/static/sw.js")
+        self.assertEqual(status, 200)
+        self.assertTrue(headers["content-type"].startswith("text/javascript"))
+        sw_text = body.decode("utf-8")
+        self.assertIn("caches", sw_text)
+        self.assertIn("/api/", sw_text)
+        self.assertIn("/article/", sw_text)
+        self.assertIn("addEventListener(\"fetch\"", sw_text)
+
+        article_id = self._insert_cached_article(
+            guid="pwa-meta",
+            title="Статья для PWA",
+            content_text="Текст.",
+            content_html="<p>Текст.</p>",
+            url="https://example.test/news/pwa-meta",
+        )
+        version = config.APP_VERSION
+        for path in (
+            "/",
+            "/settings",
+            "/stats",
+            "/help",
+            f"/article/{article_id}",
+        ):
+            with self.subTest(path=path):
+                status, _headers, body = self.request("GET", path)
+                self.assertEqual(status, 200)
+                text = body.decode("utf-8")
+                self.assertIn(
+                    '<link rel="manifest" href="/manifest.webmanifest">',
+                    text,
+                )
+                self.assertIn('name="theme-color"', text)
+                self.assertIn(f"/static/style.css?v={version}", text)
+                self.assertIn(f"/static/app.js?v={version}", text)
+                self.assertIn(f"/static/favicon.svg?v={version}", text)
+
+    def test_app_js_shortcuts_pwa_and_clipboard_syntax(self) -> None:
+        js_path = Path(__file__).resolve().parent / "static" / "app.js"
+        js = js_path.read_text(encoding="utf-8")
+        self.assertIn('"serviceWorker" in navigator', js)
+        self.assertIn("isSecureContext", js)
+        self.assertIn("navigator.clipboard", js)
+        self.assertIn("writeText", js)
+        self.assertIn('execCommand("copy")', js)
+        self.assertIn("setupCopyMarkdownButton", js)
+        self.assertIn("setupKeyboardShortcuts", js)
+        self.assertIn('event.key === "?"', js)
+        self.assertIn('key === "j"', js)
+        self.assertIn('key === "k"', js)
+        self.assertIn('key === "c"', js)
+        node = shutil.which("node")
+        if node:
+            result = subprocess.run(
+                [node, "--check", str(js_path)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_index_and_article_export_links_and_stale_note(self) -> None:
         status, _headers, body = self.request("GET", "/")
         self.assertEqual(status, 200)
@@ -2825,7 +2973,7 @@ class WebSmokeTest(unittest.TestCase):
                 text = body.decode("utf-8")
                 self.assertIn(
                     '<link rel="icon" type="image/svg+xml" '
-                    'href="/static/favicon.svg">',
+                    f'href="/static/favicon.svg?v={config.APP_VERSION}">',
                     text,
                 )
                 self.assertIn("lowrss-font-size", text)
@@ -2906,17 +3054,21 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn(f"LowRSS v{config.APP_VERSION}", text)
         self.assertIn("lowrss-theme", text)
 
-    def test_version_0_8_0_in_config_health_and_changelog(self) -> None:
-        self.assertEqual(config.APP_VERSION, "0.8.0")
+    def test_version_0_9_0_in_config_health_and_changelog(self) -> None:
+        self.assertEqual(config.APP_VERSION, "0.9.0")
         status, payload = self.get_json("/health")
         self.assertEqual(status, 200)
-        self.assertEqual(payload["version"], "0.8.0")
+        self.assertEqual(payload["version"], "0.9.0")
         status, status_payload = self.get_json("/api/status")
         self.assertEqual(status, 200)
-        self.assertEqual(status_payload["version"], "0.8.0")
+        self.assertEqual(status_payload["version"], "0.9.0")
+        status, stats_payload = self.get_json("/api/stats")
+        self.assertEqual(status, 200)
+        self.assertEqual(stats_payload["version"], "0.9.0")
         changelog = (Path(__file__).resolve().parent / "CHANGELOG.md").read_text(
             encoding="utf-8"
         )
+        self.assertIn("## [0.9.0]", changelog)
         self.assertIn("## [0.8.0]", changelog)
 
     def test_static_and_json_cache_headers(self) -> None:

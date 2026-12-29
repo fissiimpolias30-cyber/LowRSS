@@ -88,12 +88,36 @@ STATIC_FILES = {
     "/static/style.css": ("style.css", "text/css; charset=utf-8"),
     "/static/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/static/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    "/static/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "/static/manifest.webmanifest": (
+        "manifest.webmanifest",
+        "application/manifest+json; charset=utf-8",
+    ),
+    "/manifest.webmanifest": (
+        "manifest.webmanifest",
+        "application/manifest+json; charset=utf-8",
+    ),
 }
 THEME_STORAGE_KEY = "lowrss-theme"
 FONT_SIZE_STORAGE_KEY = "lowrss-font-size"
 FONT_SIZES = (14, 16, 18, 20)
+_STATIC_VERSION = html.escape(APP_VERSION, quote=True)
+STATIC_HEAD_HTML = (
+    '  <link rel="manifest" href="/manifest.webmanifest">\n'
+    '  <meta name="theme-color" content="#f3f4f6" '
+    'media="(prefers-color-scheme: light)">\n'
+    '  <meta name="theme-color" content="#0f172a" '
+    'media="(prefers-color-scheme: dark)">'
+)
 FAVICON_LINK_HTML = (
-    '  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">'
+    '  <link rel="icon" type="image/svg+xml" '
+    f'href="/static/favicon.svg?v={_STATIC_VERSION}">'
+)
+STYLE_LINK_HTML = (
+    f'  <link rel="stylesheet" href="/static/style.css?v={_STATIC_VERSION}">'
+)
+APP_SCRIPT_HTML = (
+    f'  <script src="/static/app.js?v={_STATIC_VERSION}" defer></script>'
 )
 THEME_INIT_SCRIPT = f"""  <script>
     (function () {{
@@ -1581,6 +1605,23 @@ def _export_links_html(article_id: int) -> str:
     )
 
 
+def _article_export_actions_html(article_id: int) -> str:
+    base = f"/api/article/{int(article_id)}/export"
+    escaped_id = html.escape(str(int(article_id)), quote=True)
+    return (
+        '<span class="export-actions">'
+        f'<a class="secondary-button export-download" '
+        f'href="{base}?format=markdown&download=1">Скачать Markdown</a>'
+        f'<a class="secondary-button export-download" '
+        f'href="{base}?format=json&download=1">Скачать JSON</a>'
+        f'<button id="copy-markdown-btn" class="secondary-button" type="button" '
+        f'data-article-id="{escaped_id}">Копировать Markdown</button>'
+        '<span id="copy-markdown-status" '
+        'class="article-refresh-status" role="status"></span>'
+        '</span>'
+    )
+
+
 def _card_html(
     article: dict[str, Any], *, show_reading_time: bool = False
 ) -> str:
@@ -1751,11 +1792,12 @@ def render_index(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Новости — локальный агрегатор</title>
+{STATIC_HEAD_HTML}
 {FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
 {FONT_INIT_SCRIPT}
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+{STYLE_LINK_HTML}
+{APP_SCRIPT_HTML}
 </head>
 <body>
   <header class="topbar">
@@ -2158,11 +2200,12 @@ def render_settings(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Настройки источников — Новости</title>
+{STATIC_HEAD_HTML}
 {FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
 {FONT_INIT_SCRIPT}
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+{STYLE_LINK_HTML}
+{APP_SCRIPT_HTML}
 </head>
 <body>
   <header class="topbar">
@@ -2310,11 +2353,12 @@ def render_stats(stats: Mapping[str, Any]) -> str:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Статистика — Новости</title>
+{STATIC_HEAD_HTML}
 {FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
 {FONT_INIT_SCRIPT}
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+{STYLE_LINK_HTML}
+{APP_SCRIPT_HTML}
 </head>
 <body>
   <header class="topbar">
@@ -2396,11 +2440,12 @@ def render_help() -> str:
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Помощь — Новости</title>
+{STATIC_HEAD_HTML}
 {FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
 {FONT_INIT_SCRIPT}
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+{STYLE_LINK_HTML}
+{APP_SCRIPT_HTML}
 </head>
 <body>
   <header class="topbar">
@@ -2663,11 +2708,12 @@ def render_article_page(
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{title} — Новости</title>
+{STATIC_HEAD_HTML}
 {FAVICON_LINK_HTML}
 {THEME_INIT_SCRIPT}
 {FONT_INIT_SCRIPT}
-  <link rel="stylesheet" href="/static/style.css">
-  <script src="/static/app.js" defer></script>
+{STYLE_LINK_HTML}
+{APP_SCRIPT_HTML}
 </head>
 <body>
   <header class="topbar">
@@ -2700,6 +2746,7 @@ def render_article_page(
         <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
         <a class="comments-link" href="#comments">К комментариям</a>
         {_export_links_html(article_id)}
+        {_article_export_actions_html(article_id)}
         <button id="refresh-article-btn" class="secondary-button" type="button" data-article-id="{article_id}">Обновить статью</button>
         <span class="article-loaded-note">{loaded_note}</span>
         {stale_note}
@@ -3454,7 +3501,8 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
         export_match = ARTICLE_EXPORT_RE.match(path)
         if export_match:
             article_id = int(export_match.group(1))
-            format_values = parse_qs(parsed.query).get("format", [])
+            export_params = parse_qs(parsed.query, keep_blank_values=True)
+            format_values = export_params.get("format", [])
             export_format = (
                 format_values[0].strip().lower() if format_values else "markdown"
             )
@@ -3467,6 +3515,11 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                     },
                 )
                 return
+            download_values = export_params.get("download", [])
+            download = any(
+                value.strip().lower() in ("1", "true", "yes", "on")
+                for value in download_values
+            )
             try:
                 row = self.server.articles.get_row(article_id)
             except ArticleNotFound:
@@ -3475,10 +3528,38 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             if export_format == "json":
-                self._send_json(200, build_article_export(row))
+                payload = build_article_export(row)
+                if download:
+                    body = (
+                        json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+                    ).encode("utf-8")
+                    self._send_bytes(
+                        200,
+                        body,
+                        "application/json; charset=utf-8",
+                        extra_headers={
+                            "Content-Disposition": (
+                                f'attachment; filename="article-{article_id}.json"'
+                            )
+                        },
+                    )
+                else:
+                    self._send_json(200, payload)
                 return
             body = build_article_markdown(row).encode("utf-8")
-            self._send_bytes(200, body, "text/markdown; charset=utf-8")
+            extra_headers = None
+            if download:
+                extra_headers = {
+                    "Content-Disposition": (
+                        f'attachment; filename="article-{article_id}.md"'
+                    )
+                }
+            self._send_bytes(
+                200,
+                body,
+                "text/markdown; charset=utf-8",
+                extra_headers=extra_headers,
+            )
             return
 
         article_match = ARTICLE_PATH_RE.match(path)

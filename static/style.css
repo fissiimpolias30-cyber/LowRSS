@@ -447,6 +447,18 @@ body {
   text-decoration: underline;
 }
 
+.export-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+a.secondary-button {
+  display: inline-block;
+  text-decoration: none;
+}
+
 .summary {
   margin: 0 0 0.65rem;
   color: var(--summary-text);

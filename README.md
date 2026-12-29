@@ -10,10 +10,10 @@ LowRSS — локальный агрегатор RSS/Atom-новостей. `fet
 `/article/<id>` (с проверкой `robots.txt`) и кэшируется в БД; изображения скачиваются
 только по клику на плейсхолдер и кэшируются на диске в `image_cache/`.
 
-Текущая версия — **LowRSS v0.8.0** (`APP_VERSION` в `config.py`); она отображается в
-подвале страниц `/`, `/settings`, `/article/<id>` и возвращается в `/health` и
-`/api/status`. CI (`.github/workflows/tests.yml`) гоняет тесты и проверку JS на push
-и pull request в `main` (Python 3.11).
+Текущая версия — **LowRSS v0.9.0** (`APP_VERSION` в `config.py`); она отображается в
+подвале страниц `/`, `/settings`, `/stats`, `/help`, `/article/<id>` и возвращается в
+`/health`, `/api/status` и `/api/stats`. CI (`.github/workflows/tests.yml`) гоняет
+тесты и проверку JS на push и pull request в `main` (Python 3.11).
 
 ## Стек
 
@@ -40,7 +40,10 @@ adapters/             адаптеры статей и комментариев:
                       shazoo.py, generic.py, dom.py, _template.py
 static/style.css      локальные стили, светлая/тёмная тема, без CDN и внешних шрифтов
 static/app.js         локальный JS: обновление, статус, сеть, лента, картинки по клику,
-                      комментарии, тема
+                      комментарии, тема, шрифт, шорткаты, буфер обмена, service worker
+static/favicon.svg    SVG-фавикон
+static/manifest.webmanifest  PWA-манифест (LowRSS, standalone, иконка)
+static/sw.js          service worker: кэш оболочки/статики, сеть для /api и /article
 image_cache/          дисковый кэш скачанных изображений (создаётся по клику, исключена из git)
 tools/validate_adapter.py  валидатор адаптеров (PASS=0 / WARN=1 / FAIL=2)
 tests/fixtures/       сохранённые HTML-страницы источников для тестов парсеров
@@ -130,7 +133,19 @@ python3 web.py --host 0.0.0.0 --port 8765
 - TTY-aware логгер `ServerLogger`: строка сети обновляется на месте в терминале,
   события печатаются с новой строки; в не-TTY сети не спамит.
 - Счётчик скорости сети `/api/netstat` (чтение `/proc/net/dev`, интерфейс `auto`/`NET_IFACE`).
-- Светлая/тёмная тема (`data-theme`, `lowrss-theme` в `localStorage`, `prefers-color-scheme`).
+- Светлая/тёмная тема (`data-theme`, `lowrss-theme` в `localStorage`, `prefers-color-scheme`)
+  и управление размером шрифта (`A−`/`A+`, 14–20 px, `lowrss-font-size` в `localStorage`).
+- Настройки поведения на `/settings` (`GET`/`PATCH /api/settings`): автообновление
+  ленты, показ времени чтения и размера текста в карточках, пауза вежливости между
+  источниками.
+- Клавиатурные сокращения (`j`/`k`, `o`/`Enter`, `r`, `c`, `?`, `Esc`) с модальной
+  подсказкой и страница `/help`.
+- Страница `/stats` и `GET /api/stats`: статьи, источники, непрочитанные, размер БД и
+  кэша изображений, версия и последние записи `fetch_log`.
+- PWA: `GET /manifest.webmanifest`, `<link rel="manifest">` и `<meta name="theme-color">`,
+  `static/sw.js` (кэширует оболочку и статику, `/api/*` и `/article/*` — network-first
+  без агрессивного кэширования); регистрация SW только для localhost/127.0.0.1 или HTTPS.
+- Cache-busting статики: `style.css`, `app.js` и `favicon.svg` подключаются с `?v=<APP_VERSION>`.
 - Бейджи «Новое», статус прочтения (`is_read`, `read_at`), кнопка «Отметить все прочитанными».
 - Безопасное форматирование HTML статьи `content_html` (абзацы, списки, цитаты, таблицы,
   `code`/`pre`) с санитизацией опасных тегов/атрибутов через `adapters/dom.py`.
@@ -155,7 +170,9 @@ python3 web.py --host 0.0.0.0 --port 8765
 - Экспорт статьи для ИИ-агента: `GET /api/article/<id>/export?format=json|markdown`
   (метаданные, очищенный текст, абсолютные URL картинок, реакции, загруженные
   комментарии; Markdown-конвертация HTML); ссылки «Экспорт (JSON / Markdown)» в ленте
-  и на странице статьи.
+  и на странице статьи. На `/article/<id>` есть кнопки «Скачать Markdown», «Скачать JSON»
+  (`download=1` → `Content-Disposition: attachment; filename="article-<id>.md|json"`) и
+  «Копировать Markdown» (Clipboard API с фолбэком через `textarea` + `execCommand`).
 - Пометка «Данные могут быть устаревшими — обновить» на `/article/<id>`, если
   `article_fetched_at` старше `ARTICLE_REFRESH_TTL_DAYS` (по умолчанию 7 дней);
   автообновления в фоне нет.
@@ -184,7 +201,7 @@ python3 web.py --host 0.0.0.0 --port 8765
 - кнопка переключения темы, «Обновить», ссылка «Настройки источников» на `/settings`;
 - форма фильтров в шапке: поле поиска, чекбокс «Только непрочитанные», селект
   источника; состояние сохраняется в URL-query (`?q=&unread=1&source=`);
-- подвал с `LowRSS v0.8.0`.
+- подвал с `LowRSS v0.9.0`; в шапке — управление шрифтом, тема, ссылки на `/stats` и `/help`.
 
 Страница `/settings` показывает блок «Настройки источников»: для каждого источника поле
 лимита `0..50`, кнопку «Сохранить», бейдж «отключён» при `fetch_limit=0` и кнопку
@@ -239,9 +256,12 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | Метод | Путь | Назначение |
 |---|---|---|
 | GET | `/` | HTML-лента из БД (до 100 последних статей) |
-| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.8.0"}` |
+| GET | `/health` | Проверка доступности: `200`, `{"status": "ok", "version": "0.9.0"}` |
 | GET | `/favicon.ico` | `204 No Content` (без 404 в логе) |
-| GET | `/settings` | Страница «Настройки источников» (лимиты `fetch_limit` 0..50) |
+| GET | `/settings` | Страница «Настройки источников» и «Поведение» (лимиты `fetch_limit` 0..50) |
+| GET | `/stats` | Страница статистики (БД, кэш картинок, последние записи `fetch_log`) |
+| GET | `/api/stats` | JSON статистики с полем `version` |
+| GET | `/help` | Справка: клавиатурные сокращения и основные страницы |
 | GET | `/article/<id>` | Локальная страница статьи (при первом открытии скачивает HTML) |
 | GET | `/api/articles?q=&unread=1&source=<id>&limit=N&offset=M` | JSON со статьями; фильтры комбинируются, `limit` 1..500 (по умолчанию 100), `offset` ≥ 0; при `q` — FTS5 `MATCH` с экранированием |
 | POST | `/api/refresh` | Запуск `fetch.py` в фоне: `202` — запущен, `409` — уже идёт |
@@ -257,10 +277,14 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | POST | `/api/sources/import?format=opml\|json` | Импорт OPML/JSON (raw или multipart-файл); отчёт `added`/`duplicates`/`skipped`/`errors` |
 | POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `?force=1` — перезагрузка; `200` JSON с `comments` |
 | POST | `/api/article/<id>/refresh` | Принудительно перекачать HTML статьи; `200` JSON, при ошибке `502` + `fetch_log` |
-| GET | `/api/article/<id>/export?format=json\|markdown` | Экспорт статьи для ИИ-агента; по умолчанию `markdown`, ошибка формата — `400` |
+| GET | `/api/article/<id>/export?format=json\|markdown[&download=1]` | Экспорт статьи для ИИ-агента; по умолчанию `markdown`, ошибка формата — `400`; `download=1` добавляет `Content-Disposition: attachment; filename="article-<id>.md\|json"` |
+| GET | `/api/settings` | Настройки поведения: `auto_refresh_sec`, `show_reading_time`, `polite_pause_sec`, `fts_enabled` |
+| PATCH | `/api/settings` | Изменить настройки поведения (валидация значений, `400` при ошибке) |
 | GET | `/api/image/<id>/<index>` | Изображение статьи из кэша или загрузка по клику; `404`/`400`/`502` JSON при ошибках |
 | POST | `/api/articles/read-all` | Отметить все статьи прочитанными |
-| GET | `/static/style.css`, `/static/app.js` | Локальная статика |
+| GET | `/static/style.css`, `/static/app.js`, `/static/favicon.svg` | Локальная статика (в HTML подключается с `?v=<APP_VERSION>`) |
+| GET | `/manifest.webmanifest` | PWA-манифест (`name`/`short_name` LowRSS, `standalone`, иконка SVG) |
+| GET | `/static/sw.js` | Service worker для офлайн-оболочки и статики |
 
 `last_result` хранится в памяти процесса `web.py` и сбрасывается при перезапуске;
 история проблем остаётся в `fetch_log`.
@@ -476,7 +500,7 @@ python3 -m unittest -v test_fetch test_web test_adapters test_validator test_mcp
 node --check static/app.js
 ```
 
-Сейчас это **101 тест**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
+Сейчас это **112 тестов**. `test_fetch.py` проверяет лимиты 0/1/10/50, conditional GET
 (`If-None-Match`/`If-Modified-Since`, 304 без перепарсинга, обновление `etag`/`last_modified`),
 дедупликацию, обновление RSS-метаданных без сброса текста/комментариев/`is_read`,
 ретраи сетевых ошибок RSS, robots.txt (запрет, 404), свежий кэш, ретраи и fallback
@@ -487,12 +511,14 @@ node --check static/app.js
 `/article/<id>`, комментарии OpenNET/Overclockers (включая `?force=1`), обновление статьи
 (`POST /api/article/<id>/refresh`, `502` + `fetch_log`), ретраи загрузки статьи,
 блокировку Igromania (`403`/`robots.txt` → RSS-анонс и кэширование недоступности),
-экспорт JSON/Markdown (`/api/article/<id>/export`), пометку устаревания,
+экспорт JSON/Markdown (`/api/article/<id>/export`), скачивание (`download=1` с
+`Content-Disposition`) и кнопки копирования, пометку устаревания,
 `/api/articles`, `/api/refresh` (202/409), `/api/log`, `/api/netstat`, read/unread,
 `/api/articles/read-all`, санитизацию HTML, TTY-логгер, тему, `/api/image/<id>/<index>`
 (кэш без сети, загрузка, прокси/fallback, `502` + `fetch_log` `stage='image'`, запрет
-чужих/внутренних URL), `Cache-Control`, `/favicon.ico` (204), `[NEW]` в `list.py`,
-версию `0.8.0`, настройки `settings`, FTS-индекс (вставка/метаданные/текст/комментарии,
+чужих/внутренних URL), `Cache-Control`, `/favicon.ico` (204), `/stats` и `/api/stats`,
+`/help`, PWA-манифест и `/static/sw.js`, `?v=` у статики, `[NEW]` в `list.py`,
+версию `0.9.0`, настройки `settings`, FTS-индекс (вставка/метаданные/текст/комментарии,
 backfill), фильтры `?q=&unread=1&source=`, экранирование спецсимволов FTS, форму
 фильтров в `/` и миграцию `fetch_log`/`metadata_updated_at`.
 `test_adapters.py` проверяет парсеры на фикстурах, включая одностраничные комментарии
@@ -506,6 +532,10 @@ OpenNET без дублей и комментарии Overclockers/Shazoo. `test
 
 Проект разработан с использованием ИИ-агента (OpenCode / DeepSeek). Весь код проверен
 и протестирован человеком.
+
+## Лицензия
+
+MIT. См. [LICENSE](LICENSE).
 
 ## Известные ограничения
 

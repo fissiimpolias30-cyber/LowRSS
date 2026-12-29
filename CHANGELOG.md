@@ -7,6 +7,43 @@
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
+### Added
+- Страница `/stats` и `GET /api/stats`: сводка по статьям, источникам,
+  непрочитанным, размеру БД и кэша изображений, версии и последним записям
+  `fetch_log` (до 10).
+- SVG-фавикон `static/favicon.svg` (`GET /static/favicon.svg`,
+  `GET /favicon.ico` → `204`).
+- Управление размером шрифта (`A−`/`A+`, `lowrss-font-size` в `localStorage`,
+  диапазон 14–20 px, CSS-переменная `--base-font-size`).
+- Настройки поведения на `/settings` (`GET`/`PATCH /api/settings`):
+  автообновление ленты (`auto_refresh_sec`), показ времени чтения
+  (`show_reading_time`) и пауза вежливости между источниками
+  (`polite_pause_sec`).
+- Время чтения и размер текста в карточках ленты (`reading_time_min`,
+  `text_length` в `/api/articles`).
+- Клавиатурные сокращения в ленте и статье (`j`/`k`, `o`/`Enter`, `r`, `c`,
+  `?`, `Esc`) с модальной подсказкой.
+- Страница `/help` со списком сокращений и основных разделов.
+- PWA без внешних зависимостей: `GET /manifest.webmanifest`
+  (`name`/`short_name` LowRSS, `start_url: "/"`, `display: "standalone"`,
+  иконка `static/favicon.svg`), `<link rel="manifest">` и
+  `<meta name="theme-color">` на всех страницах, минимальный `static/sw.js`
+  (кэш оболочки и статики, `/api/*` и `/article/*` — network-first без
+  агрессивного кэширования) и регистрация service worker только в защищённом
+  контексте (localhost/127.0.0.1 или HTTPS).
+- Экспорт статьи в файл и буфер обмена: `download=1` у
+  `/api/article/<id>/export` отдаёт `Content-Disposition: attachment;
+  filename="article-<id>.md|json"`; на `/article/<id>` добавлены кнопки
+  «Скачать Markdown», «Скачать JSON» и «Копировать Markdown» (Clipboard API
+  с фолбэком `textarea` + `execCommand('copy')` и сообщением «Скопировано»).
+- Cache-busting статики: ссылки на `style.css`, `app.js` и `favicon.svg`
+  содержат `?v=<APP_VERSION>`.
+
+### Changed
+- `APP_VERSION = "0.9.0"`; README, AGENTS и тесты обновлены.
+
 ## [0.8.0] - 2026-12-29
 
 ### Added
