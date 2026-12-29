@@ -52,6 +52,16 @@ ARTICLE_REFRESH_TTL_DAYS = 7
 FETCH_MAX_RETRIES = 2
 FETCH_RETRY_DELAY = 3.0
 
+# Retention статей и очистка кэша/журнала (0 — выключено).
+# Статьи старше N дней удаляются по published_at (если пусто — по fetched_at).
+ARTICLE_RETENTION_DAYS = 0
+# Файлы кэша картинок старше N дней по mtime удаляются.
+IMAGE_CACHE_TTL_DAYS = 0
+# Максимальный размер кэша картинок в МБ; лишние файлы удаляются с конца по mtime.
+IMAGE_CACHE_MAX_MB = 0
+# Сколько последних записей fetch_log оставлять (0 — без ротации).
+FETCH_LOG_MAX_ENTRIES = 1000
+
 # Кэш robots.txt в SQLite: 48 часов по умолчанию.
 ROBOTS_CACHE_TTL = 48 * 60 * 60
 # Две повторные попытки после первой (всего до 3 запросов) с паузой 4 секунды.

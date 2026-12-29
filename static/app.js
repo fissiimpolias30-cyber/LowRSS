@@ -1266,6 +1266,124 @@
     });
   }
 
+  function formatBytes(value) {
+    const number = Number(value || 0);
+    if (!isFinite(number) || number < 1024) {
+      return Math.max(0, Math.round(number || 0)) + " Б";
+    }
+    let amount = number;
+    const units = ["КБ", "МБ", "ГБ"];
+    for (let i = 0; i < units.length; i += 1) {
+      amount /= 1024;
+      if (amount < 1024 || i === units.length - 1) {
+        return amount.toFixed(1) + " " + units[i];
+      }
+    }
+    return number + " Б";
+  }
+
+  function setupDataSettings() {
+    const form = document.getElementById("cleanup-settings-form");
+    if (!form) {
+      return;
+    }
+    const fields = [
+      ["setting-article-retention-days", "article_retention_days", 3650],
+      ["setting-image-cache-ttl-days", "image_cache_ttl_days", 3650],
+      ["setting-image-cache-max-mb", "image_cache_max_mb", 1000000],
+      ["setting-fetch-log-max-entries", "fetch_log_max_entries", 1000000],
+    ];
+    const status = document.getElementById("cleanup-settings-status");
+    const saveButton = form.querySelector('button[type="submit"]');
+    form.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      const payload = {};
+      for (let i = 0; i < fields.length; i += 1) {
+        const field = fields[i];
+        const input = document.getElementById(field[0]);
+        const value = Number(input ? input.value : 0);
+        if (
+          !Number.isInteger(value) ||
+          value < 0 ||
+          value > field[2]
+        ) {
+          if (status) {
+            status.textContent =
+              "Введите целое число от 0 до " + field[2];
+            status.classList.add("is-error");
+          }
+          return;
+        }
+        payload[field[1]] = value;
+      }
+      if (saveButton) {
+        saveButton.disabled = true;
+      }
+      if (status) {
+        status.textContent = "Сохранение…";
+        status.classList.remove("is-error");
+      }
+      try {
+        await getJson("/api/settings", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (status) {
+          status.textContent = "Сохранено";
+        }
+      } catch (error) {
+        if (status) {
+          status.textContent = "Ошибка: " + error.message;
+          status.classList.add("is-error");
+        }
+      } finally {
+        if (saveButton) {
+          saveButton.disabled = false;
+        }
+      }
+    });
+
+    const cleanupButton = document.getElementById("run-cleanup-btn");
+    const cleanupStatus = document.getElementById("cleanup-status");
+    if (!cleanupButton) {
+      return;
+    }
+    const originalLabel = cleanupButton.textContent;
+    cleanupButton.addEventListener("click", async function () {
+      cleanupButton.disabled = true;
+      cleanupButton.textContent = "Очистка…";
+      if (cleanupStatus) {
+        cleanupStatus.textContent = "";
+        cleanupStatus.classList.remove("is-error");
+      }
+      try {
+        const data = await getJson("/api/maintenance/cleanup", {
+          method: "POST",
+        });
+        if (cleanupStatus) {
+          cleanupStatus.textContent =
+            "Удалено статей: " +
+            String((data && data.articles_deleted) || 0) +
+            ", файлов кэша: " +
+            String((data && data.image_cache_files_deleted) || 0) +
+            ", записей журнала: " +
+            String((data && data.fetch_log_deleted) || 0) +
+            ", освобождено: " +
+            formatBytes(data && data.bytes_freed);
+        }
+      } catch (error) {
+        if (cleanupStatus) {
+          cleanupStatus.textContent = "Ошибка очистки: " + error.message;
+          cleanupStatus.classList.add("is-error");
+        }
+      } finally {
+        cleanupButton.disabled = false;
+        cleanupButton.textContent = originalLabel;
+      }
+    });
+  }
+
   function setupSourceSettings() {
     const forms = document.querySelectorAll(".source-limit-form");
     const deleteButtons = document.querySelectorAll(".delete-source-button");
@@ -1580,6 +1698,7 @@
     setupMarkAllReadButton();
     setupFilterForm();
     setupBehaviorSettings();
+    setupDataSettings();
     setupSourceSettings();
     setupAddSourceForm();
     setupImportSourcesForm();

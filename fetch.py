@@ -1023,6 +1023,27 @@ def main(argv: list[str] | None = None) -> int:
         db.init_db(conn)
         db.seed_sources(conn)
         stats = run_fetch(conn, verbose=not args.json)
+        try:
+            cleanup = db.run_cleanup(None, conn=conn)
+        except Exception as exc:  # noqa: BLE001 - очистка не должна ронять fetch
+            cleanup = None
+            if not args.json:
+                print(f"[CLEANUP] ошибка: {exc}")
+        if cleanup and not args.json and any(
+            cleanup.get(key)
+            for key in (
+                "articles_deleted",
+                "image_cache_files_deleted",
+                "fetch_log_deleted",
+            )
+        ):
+            print(
+                "[CLEANUP] удалено статей: "
+                f"{cleanup['articles_deleted']}, файлов кэша: "
+                f"{cleanup['image_cache_files_deleted']} "
+                f"({cleanup['bytes_freed']} Б), записей fetch_log: "
+                f"{cleanup['fetch_log_deleted']}"
+            )
     finally:
         conn.close()
 

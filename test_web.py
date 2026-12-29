@@ -8,6 +8,7 @@ import hashlib
 import http.client
 import io
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -1829,6 +1830,10 @@ class WebSmokeTest(unittest.TestCase):
                 "show_reading_time": False,
                 "polite_pause_sec": 0,
                 "fts_enabled": True,
+                "article_retention_days": 0,
+                "image_cache_ttl_days": 0,
+                "image_cache_max_mb": 0,
+                "fetch_log_max_entries": config.FETCH_LOG_MAX_ENTRIES,
             },
         )
 
@@ -1840,6 +1845,10 @@ class WebSmokeTest(unittest.TestCase):
                     "auto_refresh_sec": 300,
                     "show_reading_time": "1",
                     "polite_pause_sec": 2,
+                    "article_retention_days": 30,
+                    "image_cache_ttl_days": 14,
+                    "image_cache_max_mb": 256,
+                    "fetch_log_max_entries": 500,
                     "unknown_option": 123,
                 }
             ).encode("utf-8"),
@@ -1849,18 +1858,30 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(updated["auto_refresh_sec"], 300)
         self.assertTrue(updated["show_reading_time"])
         self.assertEqual(updated["polite_pause_sec"], 2)
+        self.assertEqual(updated["article_retention_days"], 30)
+        self.assertEqual(updated["image_cache_ttl_days"], 14)
+        self.assertEqual(updated["image_cache_max_mb"], 256)
+        self.assertEqual(updated["fetch_log_max_entries"], 500)
 
         status, data = self.get_json("/api/settings")
         self.assertEqual(status, 200)
         self.assertEqual(data["auto_refresh_sec"], 300)
         self.assertTrue(data["show_reading_time"])
         self.assertEqual(data["polite_pause_sec"], 2)
+        self.assertEqual(data["article_retention_days"], 30)
+        self.assertEqual(data["image_cache_ttl_days"], 14)
+        self.assertEqual(data["image_cache_max_mb"], 256)
+        self.assertEqual(data["fetch_log_max_entries"], 500)
 
         conn = db.connect(self.db_path)
         try:
             self.assertEqual(db.get_setting(conn, "auto_refresh_sec"), "300")
             self.assertEqual(db.get_setting(conn, "show_reading_time"), "1")
             self.assertEqual(db.get_setting(conn, "polite_pause_sec"), "2")
+            self.assertEqual(db.get_setting(conn, "article_retention_days"), "30")
+            self.assertEqual(db.get_setting(conn, "image_cache_ttl_days"), "14")
+            self.assertEqual(db.get_setting(conn, "image_cache_max_mb"), "256")
+            self.assertEqual(db.get_setting(conn, "fetch_log_max_entries"), "500")
         finally:
             conn.close()
 
@@ -1898,6 +1919,14 @@ class WebSmokeTest(unittest.TestCase):
             b'{"polite_pause_sec": "2"}',
             b'{"polite_pause_sec": true}',
             b'{"fts_enabled": "on"}',
+            b'{"article_retention_days": -1}',
+            b'{"article_retention_days": 3651}',
+            b'{"article_retention_days": "7"}',
+            b'{"article_retention_days": true}',
+            b'{"image_cache_ttl_days": -1}',
+            b'{"image_cache_max_mb": -1}',
+            b'{"fetch_log_max_entries": -1}',
+            b'{"fetch_log_max_entries": 1.5}',
         ]
         for body in bad_payloads:
             with self.subTest(body=body):
@@ -1925,6 +1954,14 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("Пауза вежливости между источниками", text)
         self.assertIn('<option value="900">15 мин</option>', text)
         self.assertIn('<option value="5">5 с</option>', text)
+        self.assertIn("Данные и очистка", text)
+        self.assertIn('id="cleanup-settings-form"', text)
+        self.assertIn('id="setting-article-retention-days"', text)
+        self.assertIn('id="setting-image-cache-ttl-days"', text)
+        self.assertIn('id="setting-image-cache-max-mb"', text)
+        self.assertIn('id="setting-fetch-log-max-entries"', text)
+        self.assertIn('id="run-cleanup-btn"', text)
+        self.assertIn("Выполнить очистку сейчас", text)
 
         status, _headers, _raw = self.request(
             "PATCH",
@@ -3019,6 +3056,7 @@ class WebSmokeTest(unittest.TestCase):
             "db_size_bytes",
             "image_cache_files",
             "image_cache_size_bytes",
+            "fetch_log_count",
             "last_result",
             "last_runs",
         ):
@@ -3030,6 +3068,7 @@ class WebSmokeTest(unittest.TestCase):
         self.assertGreater(data["db_size_bytes"], 0)
         self.assertEqual(data["image_cache_files"], 2)
         self.assertEqual(data["image_cache_size_bytes"], 12)
+        self.assertEqual(data["fetch_log_count"], 12)
         self.assertEqual(len(data["last_runs"]), 10)
         self.assertEqual(
             set(data["last_runs"][0].keys()),
@@ -3051,8 +3090,183 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn("Последние записи fetch_log", text)
         self.assertIn("ошибка 10", text)
         self.assertIn("12 Б", text)
+        self.assertIn("Записей в fetch_log", text)
         self.assertIn(f"LowRSS v{config.APP_VERSION}", text)
         self.assertIn("lowrss-theme", text)
+
+    def test_run_cleanup_removes_old_articles_fts_cache_and_fetch_log(self) -> None:
+        now = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        conn = db.connect(self.db_path)
+        try:
+            for index in range(5):
+                db.add_fetch_log(
+                    conn,
+                    created_at=f"2026-12-30T00:00:0{index}+00:00",
+                    source="Тест Источник",
+                    stage="rss",
+                    error=f"ошибка {index}",
+                )
+        finally:
+            conn.close()
+
+        self.image_cache_dir.mkdir(parents=True, exist_ok=True)
+        old_file = self.image_cache_dir / "old.png"
+        new_file = self.image_cache_dir / "new.png"
+        old_file.write_bytes(b"0123456789")
+        new_file.write_bytes(b"abc")
+        old_ts = (now - timedelta(days=10)).timestamp()
+        new_ts = (now - timedelta(days=1)).timestamp()
+        os.utime(old_file, (old_ts, old_ts))
+        os.utime(new_file, (new_ts, new_ts))
+
+        summary = db.run_cleanup(
+            {
+                "article_retention_days": 6,
+                "image_cache_ttl_days": 5,
+                "image_cache_max_mb": 0,
+                "fetch_log_max_entries": 2,
+            },
+            db_path=self.db_path,
+            image_cache_dir=self.image_cache_dir,
+            now=now,
+        )
+        self.assertEqual(summary["articles_deleted"], 1)
+        self.assertEqual(summary["image_cache_files_deleted"], 1)
+        self.assertEqual(summary["fetch_log_deleted"], 3)
+        self.assertEqual(summary["bytes_freed"], 10)
+        self.assertFalse(old_file.exists())
+        self.assertTrue(new_file.exists())
+
+        conn = db.connect(self.db_path)
+        try:
+            titles = [
+                row["title"]
+                for row in conn.execute("SELECT title FROM articles").fetchall()
+            ]
+            self.assertNotIn("Старая новость", titles)
+            self.assertIn("Свежая <новость> & тест", titles)
+            self.assertEqual(
+                [row["title"] for row in db.search_articles(conn, query="Старая")],
+                [],
+            )
+            self.assertEqual(
+                len(db.search_articles(conn, query="Свежая")), 1
+            )
+            self.assertEqual(
+                conn.execute("SELECT COUNT(*) FROM fetch_log").fetchone()[0], 2
+            )
+            remaining_errors = [
+                row["error"]
+                for row in conn.execute(
+                    "SELECT error FROM fetch_log ORDER BY id"
+                ).fetchall()
+            ]
+            self.assertEqual(remaining_errors, ["ошибка 3", "ошибка 4"])
+        finally:
+            conn.close()
+
+    def test_image_cache_max_mb_removes_oldest_files(self) -> None:
+        cache_dir = Path(self.tmp.name) / "cache_limit"
+        cache_dir.mkdir()
+        now = 1_700_000_000.0
+        files = []
+        for index, size in enumerate((700_000, 700_000, 700_000)):
+            path = cache_dir / f"file{index}.jpg"
+            path.write_bytes(b"x" * size)
+            mtime = now - (3 - index) * 10
+            os.utime(path, (mtime, mtime))
+            files.append(path)
+        result = db.cleanup_image_cache(
+            cache_dir, ttl_days=0, max_mb=1, now=now
+        )
+        self.assertEqual(result["files_deleted"], 2)
+        self.assertEqual(result["bytes_freed"], 1_400_000)
+        self.assertFalse(files[0].exists())
+        self.assertFalse(files[1].exists())
+        self.assertTrue(files[2].exists())
+
+    def test_post_maintenance_cleanup_endpoint_returns_summary(self) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        conn = db.connect(self.db_path)
+        try:
+            with conn:
+                conn.execute(
+                    "UPDATE articles SET published_at = ?, fetched_at = ?",
+                    (now_iso, now_iso),
+                )
+            self.assertTrue(
+                db.insert_article(
+                    conn,
+                    {
+                        "source_id": 1,
+                        "guid": "cleanup-old",
+                        "url": "https://example.test/news/cleanup-old",
+                        "title": "Очень старая новость",
+                        "summary": "Удалится очисткой.",
+                        "published_at": "2000-01-01T00:00:00+00:00",
+                        "fetched_at": "2000-01-01T00:00:00+00:00",
+                        "content_text": None,
+                        "image_urls_json": "[]",
+                        "comments_count": None,
+                        "reactions_json": "{}",
+                    },
+                )
+            )
+            for index in range(4):
+                db.add_fetch_log(
+                    conn,
+                    created_at=f"2026-12-30T01:00:0{index}+00:00",
+                    source="Тест Источник",
+                    stage="rss",
+                    error=f"запись {index}",
+                )
+        finally:
+            conn.close()
+
+        self.image_cache_dir.mkdir(parents=True, exist_ok=True)
+        old_file = self.image_cache_dir / "old.jpg"
+        new_file = self.image_cache_dir / "new.jpg"
+        old_file.write_bytes(b"12345")
+        new_file.write_bytes(b"123")
+        old_ts = time.time() - 10 * 86400
+        os.utime(old_file, (old_ts, old_ts))
+
+        status, _headers, raw = self.request(
+            "PATCH",
+            "/api/settings",
+            body=json.dumps(
+                {
+                    "article_retention_days": 1,
+                    "image_cache_ttl_days": 5,
+                    "image_cache_max_mb": 0,
+                    "fetch_log_max_entries": 2,
+                }
+            ).encode("utf-8"),
+        )
+        self.assertEqual(status, 200)
+
+        status, headers, raw = self.request(
+            "POST", "/api/maintenance/cleanup"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        summary = json.loads(raw.decode("utf-8"))
+        self.assertTrue(summary["ok"])
+        self.assertEqual(summary["articles_deleted"], 1)
+        self.assertEqual(summary["image_cache_files_deleted"], 1)
+        self.assertEqual(summary["fetch_log_deleted"], 2)
+        self.assertEqual(summary["bytes_freed"], 5)
+        self.assertFalse(old_file.exists())
+        self.assertTrue(new_file.exists())
+        self.assertIn("[CLEANUP]", self.log_buffer.getvalue())
+
+        status, stats = self.get_json("/api/stats")
+        self.assertEqual(status, 200)
+        self.assertEqual(stats["articles_count"], 2)
+        self.assertEqual(stats["image_cache_files"], 1)
+        self.assertEqual(stats["fetch_log_count"], 2)
 
     def test_version_0_9_0_in_config_health_and_changelog(self) -> None:
         self.assertEqual(config.APP_VERSION, "0.9.0")

@@ -37,9 +37,13 @@ import fetch as fetch_module
 from config import (
     APP_VERSION,
     ARTICLE_REFRESH_TTL_DAYS,
+    ARTICLE_RETENTION_DAYS,
     BASE_DIR,
     DEFAULT_DB,
+    FETCH_LOG_MAX_ENTRIES,
     IMAGE_CACHE_DIR,
+    IMAGE_CACHE_MAX_MB,
+    IMAGE_CACHE_TTL_DAYS,
     IMAGE_PROXY_URL,
     IMAGE_TIMEOUT,
     NET_IFACE,
@@ -49,6 +53,8 @@ from config import (
     WEB_HOST,
     WEB_PORT,
 )
+
+run_cleanup = db.run_cleanup
 
 STATIC_DIR = BASE_DIR / "static"
 ARTICLE_PATH_RE = re.compile(r"^/article/(\d+)/?$")
@@ -187,6 +193,7 @@ def collect_stats(
     articles_count = 0
     sources_count = 0
     unread_count = 0
+    fetch_log_count = 0
     last_runs: list[dict[str, Any]] = []
 
     try:
@@ -208,6 +215,7 @@ def collect_stats(
                     "SELECT COUNT(*) FROM articles "
                     "WHERE COALESCE(is_read, 0) = 0"
                 )
+                fetch_log_count = scalar("SELECT COUNT(*) FROM fetch_log")
                 try:
                     rows = db.get_fetch_log(conn, 10)
                 except sqlite3.Error:
@@ -256,6 +264,7 @@ def collect_stats(
         "db_size_bytes": db_size_bytes,
         "image_cache_files": image_cache_files,
         "image_cache_size_bytes": image_cache_size_bytes,
+        "fetch_log_count": fetch_log_count,
         "last_result": last_result,
         "last_runs": last_runs,
     }
@@ -1404,11 +1413,34 @@ def load_behavior_settings(conn: Any) -> dict[str, Any]:
         polite_pause = 0
 
     fts = _parse_bool_setting(db.get_setting(conn, "fts_enabled", "1"))
+
+    def int_option(key: str, default: int, maximum: int) -> int:
+        raw = db.get_setting(conn, key, str(default))
+        try:
+            value = int(str(raw).strip())
+        except (TypeError, ValueError):
+            return default
+        if value < 0 or value > maximum:
+            return default
+        return value
+
     return {
         "auto_refresh_sec": auto_refresh,
         "show_reading_time": bool(show) if show is not None else False,
         "polite_pause_sec": polite_pause,
         "fts_enabled": bool(fts) if fts is not None else True,
+        "article_retention_days": int_option(
+            "article_retention_days", ARTICLE_RETENTION_DAYS, 3650
+        ),
+        "image_cache_ttl_days": int_option(
+            "image_cache_ttl_days", IMAGE_CACHE_TTL_DAYS, 3650
+        ),
+        "image_cache_max_mb": int_option(
+            "image_cache_max_mb", IMAGE_CACHE_MAX_MB, 1_000_000
+        ),
+        "fetch_log_max_entries": int_option(
+            "fetch_log_max_entries", FETCH_LOG_MAX_ENTRIES, 1_000_000
+        ),
     }
 
 
@@ -2185,6 +2217,18 @@ def render_settings(
     auto_refresh = int(behavior.get("auto_refresh_sec") or 0)
     show_reading = bool(behavior.get("show_reading_time"))
     polite_pause = int(behavior.get("polite_pause_sec") or 0)
+    article_retention = int(
+        behavior.get("article_retention_days", ARTICLE_RETENTION_DAYS) or 0
+    )
+    image_cache_ttl = int(
+        behavior.get("image_cache_ttl_days", IMAGE_CACHE_TTL_DAYS) or 0
+    )
+    image_cache_max_mb = int(
+        behavior.get("image_cache_max_mb", IMAGE_CACHE_MAX_MB) or 0
+    )
+    fetch_log_max = int(
+        behavior.get("fetch_log_max_entries", FETCH_LOG_MAX_ENTRIES) or 0
+    )
     auto_options = [(0, "Выкл"), (60, "1 мин"), (300, "5 мин"), (900, "15 мин")]
     pause_options = [(0, "0 с"), (1, "1 с"), (2, "2 с"), (3, "3 с"), (5, "5 с")]
     auto_select_html = _settings_select_html(auto_options, auto_refresh)
@@ -2252,6 +2296,33 @@ def render_settings(
           <span id="behavior-settings-status" class="source-limit-status" role="status"></span>
         </div>
       </form>
+    </section>
+
+    <section class="settings-panel" aria-label="Данные и очистка">
+      <h2 class="settings-section-title">Данные и очистка</h2>
+      <p class="settings-note">0 — соответствующая очистка выключена. Статьи удаляются по дате публикации (если её нет — по дате загрузки).</p>
+      <form id="cleanup-settings-form" class="behavior-form">
+        <label class="source-form-field">Хранить статьи, дней
+          <input id="setting-article-retention-days" class="source-form-input" type="number" name="article_retention_days" min="0" max="3650" step="1" value="{article_retention}" required>
+        </label>
+        <label class="source-form-field">Хранить кэш картинок, дней
+          <input id="setting-image-cache-ttl-days" class="source-form-input" type="number" name="image_cache_ttl_days" min="0" max="3650" step="1" value="{image_cache_ttl}" required>
+        </label>
+        <label class="source-form-field">Максимум кэша картинок, МБ
+          <input id="setting-image-cache-max-mb" class="source-form-input" type="number" name="image_cache_max_mb" min="0" max="1000000" step="1" value="{image_cache_max_mb}" required>
+        </label>
+        <label class="source-form-field">Записей fetch_log (0 — без ротации)
+          <input id="setting-fetch-log-max-entries" class="source-form-input" type="number" name="fetch_log_max_entries" min="0" max="1000000" step="1" value="{fetch_log_max}" required>
+        </label>
+        <div class="source-form-actions">
+          <button class="refresh-button" type="submit">Сохранить</button>
+          <span id="cleanup-settings-status" class="source-limit-status" role="status"></span>
+        </div>
+      </form>
+      <div class="source-form-actions">
+        <button id="run-cleanup-btn" class="secondary-button" type="button">Выполнить очистку сейчас</button>
+        <span id="cleanup-status" class="source-limit-status" role="status"></span>
+      </div>
     </section>
 
     <section class="settings-panel" aria-label="Добавление источника">
@@ -2337,6 +2408,7 @@ def render_stats(stats: Mapping[str, Any]) -> str:
     db_size_bytes = int(stats.get("db_size_bytes") or 0)
     image_cache_files = int(stats.get("image_cache_files") or 0)
     image_cache_size_bytes = int(stats.get("image_cache_size_bytes") or 0)
+    fetch_log_count = int(stats.get("fetch_log_count") or 0)
     version = html.escape(str(stats.get("version") or APP_VERSION), quote=True)
     last_result_html = html.escape(
         describe_last_result(stats.get("last_result"))
@@ -2405,6 +2477,10 @@ def render_stats(stats: Mapping[str, Any]) -> str:
         <div class="stats-card">
           <p class="stats-card-label">Размер кэша картинок</p>
           <p class="stats-card-value" title="{image_cache_size_bytes} Б">{format_bytes(image_cache_size_bytes)}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Записей в fetch_log</p>
+          <p class="stats-card-value">{fetch_log_count}</p>
         </div>
         <div class="stats-card">
           <p class="stats-card-label">Версия</p>
@@ -2979,6 +3055,29 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             updates["fts_enabled"] = "1" if parsed else "0"
+        int_settings = (
+            ("article_retention_days", 3650),
+            ("image_cache_ttl_days", 3650),
+            ("image_cache_max_mb", 1_000_000),
+            ("fetch_log_max_entries", 1_000_000),
+        )
+        for key, maximum in int_settings:
+            if key not in payload:
+                continue
+            value = payload[key]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 0 <= value <= maximum
+            ):
+                self._send_json(
+                    400,
+                    {
+                        "error": f"{key} должен быть целым числом от 0 до {maximum}"
+                    },
+                )
+                return
+            updates[key] = str(value)
 
         conn = db.connect(self.server.db_path)
         try:
@@ -3748,6 +3847,29 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                     "article": article_to_view(updated),
                 },
             )
+            return
+
+        if parsed.path == "/api/maintenance/cleanup":
+            conn = db.connect(self.server.db_path)
+            try:
+                settings = load_behavior_settings(conn)
+                summary = db.run_cleanup(
+                    settings,
+                    conn=conn,
+                    image_cache_dir=self.server.images.cache_dir,
+                )
+            finally:
+                conn.close()
+            message = (
+                "[CLEANUP] удалено статей: "
+                f"{summary['articles_deleted']}, файлов кэша: "
+                f"{summary['image_cache_files_deleted']} "
+                f"({summary['bytes_freed']} Б), записей fetch_log: "
+                f"{summary['fetch_log_deleted']}"
+            )
+            if self.server.logger is not None:
+                self.server.logger.event(message)
+            self._send_json(200, {"ok": True, **summary})
             return
 
         if parsed.path == "/api/articles/read-all":

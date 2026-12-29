@@ -5,11 +5,22 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Mapping
 from urllib.parse import urlparse
 
-from config import DEFAULT_DB, SOURCES
+from config import (
+    ARTICLE_RETENTION_DAYS,
+    BASE_DIR,
+    DEFAULT_DB,
+    FETCH_LOG_MAX_ENTRIES,
+    IMAGE_CACHE_DIR,
+    IMAGE_CACHE_MAX_MB,
+    IMAGE_CACHE_TTL_DAYS,
+    SOURCES,
+)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sources (
@@ -649,6 +660,256 @@ def get_fetch_log(conn: sqlite3.Connection, limit: int = 50) -> list[dict[str, o
         (limit,),
     ).fetchall()
     return [dict(row) for row in rows]
+
+
+def _chunks(values: list[int], size: int = 500) -> Iterable[list[int]]:
+    for start in range(0, len(values), size):
+        yield values[start : start + size]
+
+
+def delete_old_articles(
+    conn: sqlite3.Connection,
+    retention_days: int,
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Удаляет статьи старше N дней и синхронно чистит articles_fts.
+
+    Возраст считается по published_at; если он пустой/не задан — по fetched_at.
+    """
+    if retention_days <= 0:
+        return 0
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    cutoff = (moment - timedelta(days=int(retention_days))).isoformat(
+        timespec="seconds"
+    )
+    rows = conn.execute(
+        """
+        SELECT id FROM articles
+        WHERE julianday(COALESCE(NULLIF(TRIM(published_at), ''), fetched_at))
+              < julianday(?)
+        """,
+        (cutoff,),
+    ).fetchall()
+    ids = [int(row[0]) for row in rows]
+    if not ids:
+        return 0
+    with conn:
+        for chunk in _chunks(ids):
+            placeholders = ",".join("?" for _ in chunk)
+            conn.execute(
+                f"DELETE FROM articles_fts WHERE rowid IN ({placeholders})",
+                chunk,
+            )
+            conn.execute(
+                f"DELETE FROM articles WHERE id IN ({placeholders})",
+                chunk,
+            )
+    return len(ids)
+
+
+def rotate_fetch_log(conn: sqlite3.Connection, max_entries: int) -> int:
+    """Оставляет только последние max_entries записей fetch_log (по id)."""
+    if max_entries <= 0:
+        return 0
+    with conn:
+        cursor = conn.execute(
+            """
+            DELETE FROM fetch_log
+            WHERE id NOT IN (
+                SELECT id FROM fetch_log ORDER BY id DESC LIMIT ?
+            )
+            """,
+            (int(max_entries),),
+        )
+    return max(int(cursor.rowcount or 0), 0)
+
+
+def cleanup_image_cache(
+    cache_dir: str | Path,
+    *,
+    ttl_days: int = 0,
+    max_mb: int = 0,
+    now: datetime | float | None = None,
+) -> dict[str, int]:
+    """Удаляет устаревшие/лишние файлы кэша картинок.
+
+    Сначала удаляются файлы старше ttl_days по mtime, затем при превышении
+    лимита max_mb — самые старые файлы по mtime. Каталоги, исчезнувшие и
+    нечитаемые файлы пропускаются без ошибок.
+    """
+    result = {"files_deleted": 0, "bytes_freed": 0}
+    if ttl_days <= 0 and max_mb <= 0:
+        return result
+    path = Path(cache_dir)
+    if not path.is_dir():
+        return result
+    if now is None:
+        now_ts = time.time()
+    elif isinstance(now, datetime):
+        now_ts = now.timestamp()
+    else:
+        now_ts = float(now)
+
+    entries: list[tuple[Path, float, int]] = []
+    try:
+        iterator = path.iterdir()
+    except OSError:
+        return result
+    for entry in iterator:
+        try:
+            if not entry.is_file():
+                continue
+            stat_result = entry.stat()
+            entries.append(
+                (entry, float(stat_result.st_mtime), int(stat_result.st_size))
+            )
+        except OSError:
+            continue
+
+    remaining: list[tuple[Path, float, int]] = []
+    ttl_cutoff = now_ts - ttl_days * 86400 if ttl_days > 0 else None
+    for entry, mtime, size in entries:
+        if ttl_cutoff is not None and mtime < ttl_cutoff:
+            try:
+                entry.unlink()
+            except OSError:
+                remaining.append((entry, mtime, size))
+                continue
+            result["files_deleted"] += 1
+            result["bytes_freed"] += size
+        else:
+            remaining.append((entry, mtime, size))
+
+    if max_mb > 0:
+        limit_bytes = int(max_mb) * 1024 * 1024
+        total = sum(size for _entry, _mtime, size in remaining)
+        if total > limit_bytes:
+            remaining.sort(key=lambda item: (item[1], item[0].name))
+            for entry, _mtime, size in remaining:
+                if total <= limit_bytes:
+                    break
+                try:
+                    entry.unlink()
+                except OSError:
+                    continue
+                total -= size
+                result["files_deleted"] += 1
+                result["bytes_freed"] += size
+    return result
+
+
+def _cleanup_int(
+    settings: Mapping[str, object], key: str, default: int
+) -> int:
+    value = settings.get(key, default)
+    if isinstance(value, bool):
+        return default
+    try:
+        number = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return number if number > 0 else 0
+
+
+def run_cleanup(
+    settings: Mapping[str, object] | None = None,
+    *,
+    conn: sqlite3.Connection | None = None,
+    db_path: str | Path = DEFAULT_DB,
+    image_cache_dir: str | Path | None = None,
+    now: datetime | float | None = None,
+) -> dict[str, int]:
+    """Выполняет очистку статей, кэша картинок и fetch_log по настройкам.
+
+    settings — отображение с ключами article_retention_days,
+    image_cache_ttl_days, image_cache_max_mb, fetch_log_max_entries.
+    Если settings=None, значения читаются из таблицы settings (с дефолтами).
+    """
+    if settings is None:
+        settings = {}
+        if conn is not None:
+            settings = {
+                "article_retention_days": get_setting(
+                    conn,
+                    "article_retention_days",
+                    str(ARTICLE_RETENTION_DAYS),
+                ),
+                "image_cache_ttl_days": get_setting(
+                    conn,
+                    "image_cache_ttl_days",
+                    str(IMAGE_CACHE_TTL_DAYS),
+                ),
+                "image_cache_max_mb": get_setting(
+                    conn,
+                    "image_cache_max_mb",
+                    str(IMAGE_CACHE_MAX_MB),
+                ),
+                "fetch_log_max_entries": get_setting(
+                    conn,
+                    "fetch_log_max_entries",
+                    str(FETCH_LOG_MAX_ENTRIES),
+                ),
+            }
+
+    retention_days = _cleanup_int(
+        settings, "article_retention_days", ARTICLE_RETENTION_DAYS
+    )
+    ttl_days = _cleanup_int(settings, "image_cache_ttl_days", IMAGE_CACHE_TTL_DAYS)
+    max_mb = _cleanup_int(settings, "image_cache_max_mb", IMAGE_CACHE_MAX_MB)
+    max_log = _cleanup_int(
+        settings, "fetch_log_max_entries", FETCH_LOG_MAX_ENTRIES
+    )
+
+    if image_cache_dir is None:
+        raw_dir = settings.get("image_cache_dir")
+        if raw_dir:
+            cache_dir = Path(str(raw_dir))
+        else:
+            cache_dir = Path(IMAGE_CACHE_DIR)
+            if not cache_dir.is_absolute():
+                cache_dir = BASE_DIR / cache_dir
+    else:
+        cache_dir = Path(image_cache_dir)
+
+    summary = {
+        "articles_deleted": 0,
+        "image_cache_files_deleted": 0,
+        "fetch_log_deleted": 0,
+        "bytes_freed": 0,
+    }
+
+    cache_result = cleanup_image_cache(
+        cache_dir, ttl_days=ttl_days, max_mb=max_mb, now=now
+    )
+    summary["image_cache_files_deleted"] = cache_result["files_deleted"]
+    summary["bytes_freed"] = cache_result["bytes_freed"]
+
+    own_conn = False
+    if conn is None:
+        path = Path(db_path)
+        if path.exists():
+            conn = connect(path)
+            own_conn = True
+    if conn is None:
+        return summary
+    if isinstance(now, datetime):
+        cleanup_now = now
+    elif isinstance(now, (int, float)):
+        cleanup_now = datetime.fromtimestamp(now, tz=timezone.utc)
+    else:
+        cleanup_now = None
+    try:
+        summary["articles_deleted"] = delete_old_articles(
+            conn, retention_days, now=cleanup_now
+        )
+        summary["fetch_log_deleted"] = rotate_fetch_log(conn, max_log)
+    finally:
+        if own_conn:
+            conn.close()
+    return summary
 
 
 def get_articles(

@@ -137,11 +137,13 @@ python3 web.py --host 0.0.0.0 --port 8765
   и управление размером шрифта (`A−`/`A+`, 14–20 px, `lowrss-font-size` в `localStorage`).
 - Настройки поведения на `/settings` (`GET`/`PATCH /api/settings`): автообновление
   ленты, показ времени чтения и размера текста в карточках, пауза вежливости между
-  источниками.
+  источниками, а также «Данные и очистка»: `article_retention_days` (0..3650),
+  `image_cache_ttl_days` (0..3650), `image_cache_max_mb` (0..1000000),
+  `fetch_log_max_entries` (0..1000000) и кнопка «Выполнить очистку сейчас».
 - Клавиатурные сокращения (`j`/`k`, `o`/`Enter`, `r`, `c`, `?`, `Esc`) с модальной
   подсказкой и страница `/help`.
 - Страница `/stats` и `GET /api/stats`: статьи, источники, непрочитанные, размер БД и
-  кэша изображений, версия и последние записи `fetch_log`.
+  кэша изображений, число записей `fetch_log`, версия и последние записи `fetch_log`.
 - PWA: `GET /manifest.webmanifest`, `<link rel="manifest">` и `<meta name="theme-color">`,
   `static/sw.js` (кэширует оболочку и статику, `/api/*` и `/article/*` — network-first
   без агрессивного кэширования); регистрация SW только для localhost/127.0.0.1 или HTTPS.
@@ -278,8 +280,9 @@ URL и query `?url=` отклоняются, внутренние/loopback-ад�
 | POST | `/api/article/<id>/comments` | Загрузка/кэш комментариев; `?force=1` — перезагрузка; `200` JSON с `comments` |
 | POST | `/api/article/<id>/refresh` | Принудительно перекачать HTML статьи; `200` JSON, при ошибке `502` + `fetch_log` |
 | GET | `/api/article/<id>/export?format=json\|markdown[&download=1]` | Экспорт статьи для ИИ-агента; по умолчанию `markdown`, ошибка формата — `400`; `download=1` добавляет `Content-Disposition: attachment; filename="article-<id>.md\|json"` |
-| GET | `/api/settings` | Настройки поведения: `auto_refresh_sec`, `show_reading_time`, `polite_pause_sec`, `fts_enabled` |
-| PATCH | `/api/settings` | Изменить настройки поведения (валидация значений, `400` при ошибке) |
+| GET | `/api/settings` | Настройки поведения: `auto_refresh_sec`, `show_reading_time`, `polite_pause_sec`, `fts_enabled`, `article_retention_days`, `image_cache_ttl_days`, `image_cache_max_mb`, `fetch_log_max_entries` |
+| PATCH | `/api/settings` | Изменить настройки поведения и очистки (валидация значений, `400` при ошибке) |
+| POST | `/api/maintenance/cleanup` | Запустить очистку статей/кэша картинок/`fetch_log`; `200` JSON-сводка `articles_deleted`, `image_cache_files_deleted`, `fetch_log_deleted`, `bytes_freed` |
 | GET | `/api/image/<id>/<index>` | Изображение статьи из кэша или загрузка по клику; `404`/`400`/`502` JSON при ошибках |
 | POST | `/api/articles/read-all` | Отметить все статьи прочитанными |
 | GET | `/static/style.css`, `/static/app.js`, `/static/favicon.svg` | Локальная статика (в HTML подключается с `?v=<APP_VERSION>`) |
