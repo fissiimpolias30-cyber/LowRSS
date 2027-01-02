@@ -83,3 +83,12 @@ NET_IFACE = "auto"
 IMAGE_PROXY_URL = ""
 IMAGE_CACHE_DIR = "image_cache"
 IMAGE_TIMEOUT = 20
+
+# Резервные копии БД (VACUUM INTO) и ротация старых файлов.
+BACKUP_DIR = "backups"
+BACKUP_KEEP_COUNT = 5
+
+# Дедупликация похожих новостей по заголовку и анонсу.
+DEDUP_WINDOW_HOURS = 48
+DEDUP_SIMILARITY_THRESHOLD = 0.75
+DEDUP_ENABLED = "1"

@@ -339,6 +339,25 @@
     main.appendChild(meta);
     main.appendChild(titleRow);
 
+    if (
+      article.duplicate_of_id !== null &&
+      article.duplicate_of_id !== undefined
+    ) {
+      const duplicateId = String(article.duplicate_of_id);
+      const duplicateNote = makeElement("p", "duplicate-note");
+      duplicateNote.appendChild(document.createTextNode("Похоже на "));
+      const duplicateLink = makeElement("a", "", "#" + duplicateId);
+      duplicateLink.href =
+        "/article/" + encodeURIComponent(duplicateId);
+      duplicateNote.appendChild(duplicateLink);
+      duplicateNote.appendChild(
+        document.createTextNode(
+          " (" + (article.duplicate_of_source || "—") + ")"
+        )
+      );
+      main.appendChild(duplicateNote);
+    }
+
     if (article.summary) {
       main.appendChild(makeElement("p", "summary", article.summary));
     }
@@ -380,6 +399,10 @@
         ? null
         : article.reading_time_min,
       Number(article.text_length || 0),
+      article.duplicate_of_id === undefined
+        ? null
+        : article.duplicate_of_id,
+      article.duplicate_of_source || "",
     ];
   }
 
@@ -1346,42 +1369,182 @@
 
     const cleanupButton = document.getElementById("run-cleanup-btn");
     const cleanupStatus = document.getElementById("cleanup-status");
-    if (!cleanupButton) {
-      return;
+    if (cleanupButton) {
+      const originalLabel = cleanupButton.textContent;
+      cleanupButton.addEventListener("click", async function () {
+        cleanupButton.disabled = true;
+        cleanupButton.textContent = "Очистка…";
+        if (cleanupStatus) {
+          cleanupStatus.textContent = "";
+          cleanupStatus.classList.remove("is-error");
+        }
+        try {
+          const data = await getJson("/api/maintenance/cleanup", {
+            method: "POST",
+          });
+          if (cleanupStatus) {
+            cleanupStatus.textContent =
+              "Удалено статей: " +
+              String((data && data.articles_deleted) || 0) +
+              ", файлов кэша: " +
+              String((data && data.image_cache_files_deleted) || 0) +
+              ", записей журнала: " +
+              String((data && data.fetch_log_deleted) || 0) +
+              ", освобождено: " +
+              formatBytes(data && data.bytes_freed);
+          }
+        } catch (error) {
+          if (cleanupStatus) {
+            cleanupStatus.textContent = "Ошибка очистки: " + error.message;
+            cleanupStatus.classList.add("is-error");
+          }
+        } finally {
+          cleanupButton.disabled = false;
+          cleanupButton.textContent = originalLabel;
+        }
+      });
     }
-    const originalLabel = cleanupButton.textContent;
-    cleanupButton.addEventListener("click", async function () {
-      cleanupButton.disabled = true;
-      cleanupButton.textContent = "Очистка…";
-      if (cleanupStatus) {
-        cleanupStatus.textContent = "";
-        cleanupStatus.classList.remove("is-error");
-      }
-      try {
-        const data = await getJson("/api/maintenance/cleanup", {
-          method: "POST",
-        });
-        if (cleanupStatus) {
-          cleanupStatus.textContent =
-            "Удалено статей: " +
-            String((data && data.articles_deleted) || 0) +
-            ", файлов кэша: " +
-            String((data && data.image_cache_files_deleted) || 0) +
-            ", записей журнала: " +
-            String((data && data.fetch_log_deleted) || 0) +
-            ", освобождено: " +
-            formatBytes(data && data.bytes_freed);
+  }
+
+  function setupDedupSettings() {
+    const form = document.getElementById("dedup-settings-form");
+    if (form) {
+      const enabled = document.getElementById("setting-dedup-enabled");
+      const threshold = document.getElementById("setting-dedup-threshold");
+      const windowInput = document.getElementById(
+        "setting-dedup-window-hours"
+      );
+      const status = document.getElementById("dedup-settings-status");
+      const button = form.querySelector('button[type="submit"]');
+      form.addEventListener("submit", async function (event) {
+        event.preventDefault();
+        const thresholdValue = Number(threshold ? threshold.value : 0);
+        const windowValue = Number(windowInput ? windowInput.value : 0);
+        if (
+          !isFinite(thresholdValue) ||
+          thresholdValue <= 0 ||
+          thresholdValue > 1
+        ) {
+          if (status) {
+            status.textContent = "Порог сходства должен быть от 0.01 до 1";
+            status.classList.add("is-error");
+          }
+          return;
         }
-      } catch (error) {
-        if (cleanupStatus) {
-          cleanupStatus.textContent = "Ошибка очистки: " + error.message;
-          cleanupStatus.classList.add("is-error");
+        if (
+          !Number.isInteger(windowValue) ||
+          windowValue < 1 ||
+          windowValue > 720
+        ) {
+          if (status) {
+            status.textContent = "Окно должно быть целым числом от 1 до 720";
+            status.classList.add("is-error");
+          }
+          return;
         }
-      } finally {
-        cleanupButton.disabled = false;
-        cleanupButton.textContent = originalLabel;
-      }
-    });
+        if (button) {
+          button.disabled = true;
+        }
+        if (status) {
+          status.textContent = "Сохранение…";
+          status.classList.remove("is-error");
+        }
+        try {
+          await getJson("/api/settings", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              dedup_enabled: Boolean(enabled && enabled.checked),
+              dedup_similarity_threshold: thresholdValue,
+              dedup_window_hours: windowValue,
+            }),
+          });
+          if (status) {
+            status.textContent = "Сохранено";
+          }
+        } catch (error) {
+          if (status) {
+            status.textContent = "Ошибка: " + error.message;
+            status.classList.add("is-error");
+          }
+        } finally {
+          if (button) {
+            button.disabled = false;
+          }
+        }
+      });
+    }
+
+    const dedupButton = document.getElementById("run-dedup-btn");
+    const dedupStatus = document.getElementById("dedup-status");
+    if (dedupButton) {
+      const originalLabel = dedupButton.textContent;
+      dedupButton.addEventListener("click", async function () {
+        dedupButton.disabled = true;
+        dedupButton.textContent = "Пересчёт…";
+        if (dedupStatus) {
+          dedupStatus.textContent = "";
+          dedupStatus.classList.remove("is-error");
+        }
+        try {
+          const data = await getJson("/api/maintenance/dedup", {
+            method: "POST",
+          });
+          if (dedupStatus) {
+            dedupStatus.textContent =
+              "Проверено: " +
+              String((data && data.checked) || 0) +
+              ", обновлено: " +
+              String((data && data.updated) || 0);
+          }
+        } catch (error) {
+          if (dedupStatus) {
+            dedupStatus.textContent = "Ошибка пересчёта: " + error.message;
+            dedupStatus.classList.add("is-error");
+          }
+        } finally {
+          dedupButton.disabled = false;
+          dedupButton.textContent = originalLabel;
+        }
+      });
+    }
+
+    const backupButton = document.getElementById("create-backup-btn");
+    const backupStatus = document.getElementById("backup-status");
+    if (backupButton) {
+      const originalLabel = backupButton.textContent;
+      backupButton.addEventListener("click", async function () {
+        backupButton.disabled = true;
+        backupButton.textContent = "Создание копии…";
+        if (backupStatus) {
+          backupStatus.textContent = "";
+          backupStatus.classList.remove("is-error");
+        }
+        try {
+          const data = await getJson("/api/maintenance/backup", {
+            method: "POST",
+          });
+          if (backupStatus) {
+            backupStatus.textContent =
+              "Создана копия: " +
+              String((data && (data.filename || data.name)) || "—") +
+              " (" +
+              formatBytes(data && data.size_bytes) +
+              "), удалено старых: " +
+              String((data && data.deleted) || 0);
+          }
+        } catch (error) {
+          if (backupStatus) {
+            backupStatus.textContent =
+              "Ошибка резервного копирования: " + error.message;
+            backupStatus.classList.add("is-error");
+          }
+        } finally {
+          backupButton.disabled = false;
+          backupButton.textContent = originalLabel;
+        }
+      });
+    }
   }
 
   function setupSourceSettings() {
@@ -1699,6 +1862,7 @@
     setupFilterForm();
     setupBehaviorSettings();
     setupDataSettings();
+    setupDedupSettings();
     setupSourceSettings();
     setupAddSourceForm();
     setupImportSourcesForm();

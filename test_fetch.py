@@ -153,6 +153,95 @@ class FetchSmokeTest(unittest.TestCase):
             stats = run_fetch(self.conn, client=client, verbose=False)
         return stats, client
 
+    def test_dedup_similarity_and_duplicate_assignment_on_insert(self) -> None:
+        self.assertGreaterEqual(
+            db.text_similarity(
+                "Apple представила новый iPhone 17",
+                "Apple представила iPhone 17!",
+            ),
+            0.75,
+        )
+        self.assertLess(
+            db.text_similarity(
+                "Apple представила новый iPhone 17",
+                "Курс доллара снизился на бирже",
+            ),
+            0.75,
+        )
+        self.assertEqual(db.text_similarity("", "Что-то"), 0.0)
+
+        original = {
+            "source_id": 1,
+            "guid": "dedup-orig",
+            "url": "https://example.test/news/dedup-orig",
+            "title": "Компания Apple представила новый смартфон iPhone 17",
+            "summary": "Гаджет поступит в продажу осенью.",
+            "published_at": "2026-12-24T10:00:00+00:00",
+            "fetched_at": "2026-12-24T10:00:00+00:00",
+            "content_text": None,
+            "image_urls_json": "[]",
+            "comments_count": None,
+            "reactions_json": "{}",
+        }
+        self.assertTrue(db.insert_article(self.conn, original))
+        orig_id = int(
+            self.conn.execute(
+                "SELECT id FROM articles WHERE guid = 'dedup-orig'"
+            ).fetchone()[0]
+        )
+        duplicate = {
+            **original,
+            "guid": "dedup-copy",
+            "url": "https://example.test/news/dedup-copy",
+            "title": "Apple представила новый смартфон iPhone 17!",
+            "published_at": "2026-12-24T11:00:00+00:00",
+            "fetched_at": "2026-12-24T11:00:00+00:00",
+        }
+        self.assertTrue(db.insert_article(self.conn, duplicate))
+        second_id = int(
+            self.conn.execute(
+                "SELECT id FROM articles WHERE guid = 'dedup-copy'"
+            ).fetchone()[0]
+        )
+        third = {
+            **original,
+            "guid": "dedup-third",
+            "url": "https://example.test/news/dedup-third",
+            "title": "Компания Apple представила смартфон iPhone 17",
+            "published_at": "2026-12-24T12:00:00+00:00",
+            "fetched_at": "2026-12-24T12:00:00+00:00",
+        }
+        self.assertTrue(db.insert_article(self.conn, third))
+        third_id = int(
+            self.conn.execute(
+                "SELECT id FROM articles WHERE guid = 'dedup-third'"
+            ).fetchone()[0]
+        )
+        rows = {
+            int(row["id"]): row["duplicate_of_id"]
+            for row in self.conn.execute(
+                "SELECT id, duplicate_of_id FROM articles"
+            ).fetchall()
+        }
+        self.assertIsNone(rows[orig_id])
+        self.assertEqual(rows[second_id], orig_id)
+        # Третий похожий материал ссылается на оригинал, а не на дубликат.
+        self.assertEqual(rows[third_id], orig_id)
+
+        db.set_setting(self.conn, "dedup_enabled", "0")
+        disabled = {
+            **original,
+            "guid": "dedup-disabled",
+            "url": "https://example.test/news/dedup-disabled",
+            "published_at": "2026-12-24T13:00:00+00:00",
+            "fetched_at": "2026-12-24T13:00:00+00:00",
+        }
+        self.assertTrue(db.insert_article(self.conn, disabled))
+        disabled_value = self.conn.execute(
+            "SELECT duplicate_of_id FROM articles WHERE guid = 'dedup-disabled'"
+        ).fetchone()[0]
+        self.assertIsNone(disabled_value)
+
     def test_second_run_skips_all_and_does_not_duplicate(self) -> None:
         entries = [make_entry(i) for i in range(1, 13)]
         entries[0]["summary"] = (

@@ -203,6 +203,7 @@ class WebSmokeTest(unittest.TestCase):
         ] = {}
         self.image_calls: list[str] = []
         self.image_cache_dir = Path(self.tmp.name) / "image_cache"
+        self.backup_dir = Path(self.tmp.name) / "backups"
 
         def fake_image_fetcher(
             url: str, *, timeout: float, user_agent: str
@@ -236,6 +237,7 @@ class WebSmokeTest(unittest.TestCase):
             image_proxy_url="",
             image_fetcher=fake_image_fetcher,
             logger=self.logger,
+            backup_dir=self.backup_dir,
         )
         self.port = self.server.server_port
         self.server_thread = threading.Thread(
@@ -1830,6 +1832,9 @@ class WebSmokeTest(unittest.TestCase):
                 "show_reading_time": False,
                 "polite_pause_sec": 0,
                 "fts_enabled": True,
+                "dedup_enabled": True,
+                "dedup_similarity_threshold": 0.75,
+                "dedup_window_hours": 48,
                 "article_retention_days": 0,
                 "image_cache_ttl_days": 0,
                 "image_cache_max_mb": 0,
@@ -1962,6 +1967,14 @@ class WebSmokeTest(unittest.TestCase):
         self.assertIn('id="setting-fetch-log-max-entries"', text)
         self.assertIn('id="run-cleanup-btn"', text)
         self.assertIn("Выполнить очистку сейчас", text)
+        self.assertIn('id="dedup-settings-form"', text)
+        self.assertIn('id="setting-dedup-enabled"', text)
+        self.assertIn('id="setting-dedup-threshold"', text)
+        self.assertIn('id="setting-dedup-window-hours"', text)
+        self.assertIn('id="run-dedup-btn"', text)
+        self.assertIn("Пересчитать дубликаты", text)
+        self.assertIn('id="create-backup-btn"', text)
+        self.assertIn("Создать резервную копию БД", text)
 
         status, _headers, _raw = self.request(
             "PATCH",
@@ -3267,6 +3280,152 @@ class WebSmokeTest(unittest.TestCase):
         self.assertEqual(stats["articles_count"], 2)
         self.assertEqual(stats["image_cache_files"], 1)
         self.assertEqual(stats["fetch_log_count"], 2)
+
+    def test_backup_database_creates_and_rotates_copies(self) -> None:
+        base = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
+        first = db.backup_database(
+            self.backup_dir, 2, db_path=self.db_path, now=base
+        )
+        second = db.backup_database(
+            self.backup_dir,
+            2,
+            db_path=self.db_path,
+            now=base + timedelta(seconds=1),
+        )
+        third = db.backup_database(
+            self.backup_dir,
+            2,
+            db_path=self.db_path,
+            now=base + timedelta(seconds=2),
+        )
+        self.assertEqual(first["deleted"], 0)
+        self.assertEqual(second["deleted"], 0)
+        self.assertEqual(third["deleted"], 1)
+        self.assertEqual(third["filename"], "news-20261230-120002.db")
+        self.assertGreater(third["size_bytes"], 0)
+        remaining = sorted(p.name for p in self.backup_dir.glob("news-*.db"))
+        self.assertEqual(
+            remaining,
+            ["news-20261230-120001.db", "news-20261230-120002.db"],
+        )
+        copied = db.connect(self.backup_dir / third["filename"])
+        try:
+            copied_count = copied.execute(
+                "SELECT COUNT(*) FROM articles"
+            ).fetchone()[0]
+        finally:
+            copied.close()
+        self.assertEqual(copied_count, 2)
+        self.assertFalse((self.backup_dir / "not-a-backup.txt").exists())
+
+    def test_post_maintenance_backup_and_stats_fields(self) -> None:
+        status, stats = self.get_json("/api/stats")
+        self.assertEqual(status, 200)
+        self.assertEqual(stats["backups_count"], 0)
+        self.assertEqual(stats["backups_size_bytes"], 0)
+        self.assertIsNone(stats["last_backup_name"])
+
+        status, headers, raw = self.request(
+            "POST", "/api/maintenance/backup"
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(
+            headers["content-type"], "application/json; charset=utf-8"
+        )
+        summary = json.loads(raw.decode("utf-8"))
+        self.assertTrue(summary["ok"])
+        self.assertTrue(summary["filename"].startswith("news-"))
+        self.assertTrue(summary["filename"].endswith(".db"))
+        self.assertGreater(summary["size_bytes"], 0)
+        self.assertEqual(summary["deleted"], 0)
+        backup_file = self.backup_dir / summary["filename"]
+        self.assertTrue(backup_file.is_file())
+        self.assertIn("[BACKUP]", self.log_buffer.getvalue())
+
+        status, stats = self.get_json("/api/stats")
+        self.assertEqual(status, 200)
+        self.assertEqual(stats["backups_count"], 1)
+        self.assertEqual(stats["backups_size_bytes"], summary["size_bytes"])
+        self.assertEqual(stats["last_backup_name"], summary["filename"])
+        status, _headers, page = self.request("GET", "/stats")
+        self.assertEqual(status, 200)
+        text = page.decode("utf-8")
+        self.assertIn("Резервных копий БД", text)
+        self.assertIn(summary["filename"], text)
+
+    def test_post_maintenance_dedup_and_duplicate_marker(self) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            base = {
+                "source_id": 1,
+                "guid": "dedup-web-orig",
+                "url": "https://example.test/news/dedup-web-orig",
+                "title": "Компания Apple представила новый смартфон iPhone 17",
+                "summary": "Гаджет поступит в продажу осенью.",
+                "published_at": "2026-12-24T10:00:00+00:00",
+                "fetched_at": "2026-12-24T10:00:00+00:00",
+                "content_text": None,
+                "image_urls_json": "[]",
+                "comments_count": None,
+                "reactions_json": "{}",
+            }
+            self.assertTrue(db.insert_article(conn, base))
+            copy = {
+                **base,
+                "guid": "dedup-web-copy",
+                "url": "https://example.test/news/dedup-web-copy",
+                "title": "Apple представила новый смартфон iPhone 17!",
+                "published_at": "2026-12-24T11:00:00+00:00",
+                "fetched_at": "2026-12-24T11:00:00+00:00",
+            }
+            self.assertTrue(db.insert_article(conn, copy))
+            with conn:
+                conn.execute("UPDATE articles SET duplicate_of_id = NULL")
+            orig_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'dedup-web-orig'"
+                ).fetchone()[0]
+            )
+            copy_id = int(
+                conn.execute(
+                    "SELECT id FROM articles WHERE guid = 'dedup-web-copy'"
+                ).fetchone()[0]
+            )
+        finally:
+            conn.close()
+
+        status, headers, raw = self.request(
+            "POST", "/api/maintenance/dedup"
+        )
+        self.assertEqual(status, 200)
+        summary = json.loads(raw.decode("utf-8"))
+        self.assertTrue(summary["ok"])
+        self.assertGreaterEqual(summary["checked"], 4)
+        self.assertGreaterEqual(summary["updated"], 1)
+        self.assertIn("[DEDUP]", self.log_buffer.getvalue())
+
+        conn = db.connect(self.db_path)
+        try:
+            value = conn.execute(
+                "SELECT duplicate_of_id FROM articles WHERE id = ?",
+                (copy_id,),
+            ).fetchone()[0]
+        finally:
+            conn.close()
+        self.assertEqual(value, orig_id)
+
+        status, data = self.get_json("/api/articles")
+        self.assertEqual(status, 200)
+        copy_view = next(
+            article for article in data["articles"] if article["id"] == copy_id
+        )
+        self.assertEqual(copy_view["duplicate_of_id"], orig_id)
+        self.assertEqual(copy_view["duplicate_of_source"], "Тест Источник")
+        status, _headers, page = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        html_text = page.decode("utf-8")
+        self.assertIn("Похоже на", html_text)
+        self.assertIn(f'<a href="/article/{orig_id}">#{orig_id}</a>', html_text)
 
     def test_version_0_9_0_in_config_health_and_changelog(self) -> None:
         self.assertEqual(config.APP_VERSION, "0.9.0")

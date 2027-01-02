@@ -459,6 +459,22 @@ a.secondary-button {
   text-decoration: none;
 }
 
+.duplicate-note {
+  display: inline-block;
+  margin: 0 0 0.55rem;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--secondary-border);
+  border-radius: 999px;
+  background: var(--secondary-bg);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.duplicate-note a {
+  color: inherit;
+  font-weight: 600;
+}
+
 .summary {
   margin: 0 0 0.65rem;
   color: var(--summary-text);

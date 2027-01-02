@@ -13,7 +13,12 @@ from urllib.parse import urlparse
 
 from config import (
     ARTICLE_RETENTION_DAYS,
+    BACKUP_DIR,
+    BACKUP_KEEP_COUNT,
     BASE_DIR,
+    DEDUP_ENABLED,
+    DEDUP_SIMILARITY_THRESHOLD,
+    DEDUP_WINDOW_HOURS,
     DEFAULT_DB,
     FETCH_LOG_MAX_ENTRIES,
     IMAGE_CACHE_DIR,
@@ -57,7 +62,8 @@ CREATE TABLE IF NOT EXISTS articles (
     comments_fetched_at TEXT,
     metadata_updated_at TEXT,
     is_read          INTEGER NOT NULL DEFAULT 0,
-    read_at          TEXT
+    read_at          TEXT,
+    duplicate_of_id  INTEGER
 );
 
 -- Основной ключ дедупликации: (source_id, guid).
@@ -136,6 +142,7 @@ _ARTICLE_MIGRATION_COLUMNS = (
     ("content_html", "TEXT"),
     ("is_read", "INTEGER NOT NULL DEFAULT 0"),
     ("read_at", "TEXT"),
+    ("duplicate_of_id", "INTEGER"),
 )
 
 _SOURCE_MIGRATION_COLUMNS = (
@@ -272,9 +279,24 @@ def init_db(conn: sqlite3.Connection) -> None:
     for name, column_type in _SOURCE_MIGRATION_COLUMNS:
         if name not in source_columns:
             conn.execute(f"ALTER TABLE sources ADD COLUMN {name} {column_type}")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS ix_articles_duplicate_of_id "
+        "ON articles (duplicate_of_id)"
+    )
     _migrate_fetch_log_stage(conn)
     conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('fts_enabled', '1')"
+    )
+    conn.executemany(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+        (
+            ("dedup_enabled", str(DEDUP_ENABLED)),
+            (
+                "dedup_similarity_threshold",
+                str(DEDUP_SIMILARITY_THRESHOLD),
+            ),
+            ("dedup_window_hours", str(DEDUP_WINDOW_HOURS)),
+        ),
     )
     _backfill_fts(conn)
     conn.commit()
@@ -542,6 +564,278 @@ def get_article_by_identity(
     return dict(row) if row is not None else None
 
 
+_DEDUP_PUNCT_RE = re.compile(r"[\W_]+", re.UNICODE)
+_DEDUP_STOPWORDS = frozenset(
+    """
+    и в во не что он на я с со как а то все она так его но да ты к у же вы за
+    бы по только ее мне было вот от меня еще нет о из ему теперь когда даже ну
+    вдруг ли если уже или ни быть был него до вас нибудь опять уж вам ведь там
+    потом себя ничего ей может они тут где есть надо ней для мы тебя их чем
+    была сам чтоб без будто чего раз тоже себе под будет ж тогда кто этот того
+    потому этого какой совсем ним здесь этом один почти мой тем чтобы нее
+    сейчас были куда зачем всех никогда можно при наконец два об другой хоть
+    после над больше тот через эти нас про всего них какая много разве три эту
+    моя впрочем хорошо свою этой перед иногда лучше чуть том нельзя такой им
+    более всегда конечно всю между это как так та также это
+    the and for with that this from are was were will have has had not but you
+    your they their about into over after before more than then when what which
+    who how can could would should its his her our out all any its
+    """.split()
+)
+
+
+def normalize_dedup_text(value: object) -> str:
+    """Нижний регистр, пунктуация и лишние пробелы убираются."""
+    text = str(value or "").casefold()
+    text = _DEDUP_PUNCT_RE.sub(" ", text)
+    return " ".join(text.split())
+
+
+def dedup_tokens(value: object) -> set[str]:
+    """Значимые токены текста без стоп-слов и однобуквенных слов."""
+    tokens: set[str] = set()
+    for token in normalize_dedup_text(value).split():
+        if token in _DEDUP_STOPWORDS:
+            continue
+        if len(token) == 1 and not token.isdigit():
+            continue
+        tokens.add(token)
+    return tokens
+
+
+def text_similarity(left: object, right: object) -> float:
+    """Сходство двух текстов через Jaccard по множествам токенов."""
+    left_tokens = dedup_tokens(left)
+    right_tokens = dedup_tokens(right)
+    if not left_tokens or not right_tokens:
+        return 0.0
+    union = left_tokens | right_tokens
+    if not union:
+        return 0.0
+    return len(left_tokens & right_tokens) / len(union)
+
+
+# Удобный алиас для тестов и внешних вызовов.
+title_similarity = text_similarity
+
+
+def _dedup_settings(conn: sqlite3.Connection) -> dict[str, object]:
+    raw_enabled = get_setting(conn, "dedup_enabled", str(DEDUP_ENABLED))
+    enabled = str(raw_enabled or "1").strip().lower() not in (
+        "0",
+        "false",
+        "no",
+        "off",
+    )
+    raw_window = get_setting(
+        conn, "dedup_window_hours", str(DEDUP_WINDOW_HOURS)
+    )
+    try:
+        window_hours = int(str(raw_window).strip())
+    except (TypeError, ValueError):
+        window_hours = DEDUP_WINDOW_HOURS
+    if window_hours < 1:
+        window_hours = DEDUP_WINDOW_HOURS
+    raw_threshold = get_setting(
+        conn,
+        "dedup_similarity_threshold",
+        str(DEDUP_SIMILARITY_THRESHOLD),
+    )
+    try:
+        threshold = float(str(raw_threshold).strip())
+    except (TypeError, ValueError):
+        threshold = DEDUP_SIMILARITY_THRESHOLD
+    if not 0 < threshold <= 1:
+        threshold = DEDUP_SIMILARITY_THRESHOLD
+    return {
+        "enabled": enabled,
+        "window_hours": window_hours,
+        "threshold": threshold,
+    }
+
+
+def _parse_effective_time(row: object) -> datetime | None:
+    try:
+        published = row["published_at"]  # type: ignore[index]
+    except (KeyError, IndexError, TypeError):
+        published = None
+    try:
+        fetched = row["fetched_at"]  # type: ignore[index]
+    except (KeyError, IndexError, TypeError):
+        fetched = None
+    raw = published or fetched
+    if not raw:
+        return None
+    try:
+        moment = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _article_dedup_score(
+    title_a: object,
+    summary_a: object,
+    title_b: object,
+    summary_b: object,
+) -> float:
+    title_score = text_similarity(title_a, title_b)
+    combined_a = f"{title_a or ''} {summary_a or ''}".strip()
+    combined_b = f"{title_b or ''} {summary_b or ''}".strip()
+    combined_score = text_similarity(combined_a, combined_b)
+    return max(title_score, combined_score)
+
+
+def _assign_duplicate_uncommitted(
+    conn: sqlite3.Connection, article_id: int
+) -> int | None:
+    """Проставляет duplicate_of_id по более ранней похожей статье (без commit)."""
+    settings = _dedup_settings(conn)
+    if not settings["enabled"]:
+        return None
+    row = conn.execute(
+        """
+        SELECT id, title, summary, published_at, fetched_at, duplicate_of_id
+        FROM articles
+        WHERE id = ?
+        """,
+        (article_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    current_time = _parse_effective_time(row)
+    if current_time is None:
+        return None
+    window = timedelta(hours=int(settings["window_hours"]))
+    threshold = float(settings["threshold"])
+    rows = conn.execute(
+        """
+        SELECT id, title, summary, published_at, fetched_at
+        FROM articles
+        WHERE id != ? AND duplicate_of_id IS NULL
+        """,
+        (article_id,),
+    ).fetchall()
+    best_id: int | None = None
+    best_score = 0.0
+    for candidate in rows:
+        candidate_time = _parse_effective_time(candidate)
+        if candidate_time is None or candidate_time > current_time:
+            continue
+        if current_time - candidate_time > window:
+            continue
+        candidate_id = int(candidate["id"])
+        if candidate_time == current_time and candidate_id >= article_id:
+            continue
+        score = _article_dedup_score(
+            row["title"],
+            row["summary"],
+            candidate["title"],
+            candidate["summary"],
+        )
+        if score < threshold:
+            continue
+        if score > best_score or (
+            score == best_score and (best_id is None or candidate_id < best_id)
+        ):
+            best_score = score
+            best_id = candidate_id
+    conn.execute(
+        "UPDATE articles SET duplicate_of_id = ? WHERE id = ?",
+        (best_id, article_id),
+    )
+    return best_id
+
+
+def recompute_duplicates(
+    conn: sqlite3.Connection,
+    *,
+    window_hours: int | None = None,
+    threshold: float | None = None,
+    enabled: bool | None = None,
+) -> dict[str, object]:
+    """Пересчитывает duplicate_of_id по всей БД за окно DEDUP_WINDOW_HOURS."""
+    settings = _dedup_settings(conn)
+    use_enabled = bool(settings["enabled"]) if enabled is None else bool(enabled)
+    if not use_enabled:
+        return {"updated": 0, "checked": 0, "enabled": False}
+    use_window = (
+        int(settings["window_hours"]) if window_hours is None else int(window_hours)
+    )
+    use_threshold = (
+        float(settings["threshold"]) if threshold is None else float(threshold)
+    )
+    window = timedelta(hours=max(1, use_window))
+    rows = conn.execute(
+        """
+        SELECT id, title, summary, published_at, fetched_at, duplicate_of_id
+        FROM articles
+        ORDER BY COALESCE(NULLIF(TRIM(published_at), ''), fetched_at) ASC, id ASC
+        """
+    ).fetchall()
+    canonical: list[dict[str, object]] = []
+    updates: list[tuple[int | None, int]] = []
+    checked = 0
+    updated = 0
+    for row in rows:
+        checked += 1
+        current_id = int(row["id"])
+        current_time = _parse_effective_time(row)
+        best_id: int | None = None
+        best_score = 0.0
+        if current_time is not None:
+            for candidate in canonical:
+                candidate_time = candidate["time"]
+                assert isinstance(candidate_time, datetime)
+                if current_time - candidate_time > window:
+                    continue
+                score = _article_dedup_score(
+                    row["title"],
+                    row["summary"],
+                    candidate["title"],
+                    candidate["summary"],
+                )
+                if score < use_threshold:
+                    continue
+                candidate_id = int(candidate["id"])
+                if score > best_score or (
+                    score == best_score
+                    and (best_id is None or candidate_id < best_id)
+                ):
+                    best_score = score
+                    best_id = candidate_id
+        old_value = (
+            int(row["duplicate_of_id"])
+            if row["duplicate_of_id"] is not None
+            else None
+        )
+        if old_value != best_id:
+            updated += 1
+            updates.append((best_id, current_id))
+        if best_id is None and current_time is not None:
+            canonical.append(
+                {
+                    "id": current_id,
+                    "title": row["title"],
+                    "summary": row["summary"],
+                    "time": current_time,
+                }
+            )
+    if updates:
+        with conn:
+            conn.executemany(
+                "UPDATE articles SET duplicate_of_id = ? WHERE id = ?",
+                updates,
+            )
+    return {
+        "updated": updated,
+        "checked": checked,
+        "enabled": True,
+    }
+
+
 def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> bool:
     """Вставляет статью. False означает, что сработал уникальный индекс."""
     try:
@@ -560,7 +854,9 @@ def insert_article(conn: sqlite3.Connection, article: Mapping[str, object]) -> b
                 """,
                 article,
             )
-            _reindex_article(conn, int(cursor.lastrowid))
+            article_id = int(cursor.lastrowid)
+            _reindex_article(conn, article_id)
+            _assign_duplicate_uncommitted(conn, article_id)
         return True
     except sqlite3.IntegrityError:
         return False
@@ -598,6 +894,7 @@ def update_article_metadata(
             ),
         )
         _reindex_article(conn, article_id)
+        _assign_duplicate_uncommitted(conn, article_id)
 
 
 def get_robots_cache(
@@ -725,6 +1022,67 @@ def rotate_fetch_log(conn: sqlite3.Connection, max_entries: int) -> int:
             (int(max_entries),),
         )
     return max(int(cursor.rowcount or 0), 0)
+
+
+def backup_database(
+    backup_dir: str | Path = BACKUP_DIR,
+    keep_count: int = BACKUP_KEEP_COUNT,
+    *,
+    db_path: str | Path = DEFAULT_DB,
+    now: datetime | None = None,
+) -> dict[str, object]:
+    """Создаёт резервную копию через VACUUM INTO и удаляет старые копии."""
+    directory = Path(backup_dir)
+    if not directory.is_absolute():
+        directory = BASE_DIR / directory
+    directory.mkdir(parents=True, exist_ok=True)
+    moment = now or datetime.now(timezone.utc)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    else:
+        moment = moment.astimezone(timezone.utc)
+    target = directory / f"news-{moment.strftime('%Y%m%d-%H%M%S')}.db"
+    # Если копия за эту секунду уже есть, сдвигаем метку на следующую секунду.
+    while target.exists():
+        moment = moment + timedelta(seconds=1)
+        target = directory / f"news-{moment.strftime('%Y%m%d-%H%M%S')}.db"
+
+    conn = connect(db_path)
+    try:
+        if conn.in_transaction:
+            conn.commit()
+        conn.execute("VACUUM INTO ?", (str(target),))
+    finally:
+        conn.close()
+
+    size_bytes = target.stat().st_size
+    try:
+        keep = int(keep_count)
+    except (TypeError, ValueError):
+        keep = BACKUP_KEEP_COUNT
+    keep = max(1, keep)
+    backups = sorted(
+        (
+            entry
+            for entry in directory.glob("news-*.db")
+            if entry.is_file()
+        ),
+        key=lambda entry: entry.name,
+        reverse=True,
+    )
+    deleted = 0
+    for old_backup in backups[keep:]:
+        try:
+            old_backup.unlink()
+        except OSError:
+            continue
+        deleted += 1
+    return {
+        "filename": target.name,
+        "name": target.name,
+        "size_bytes": size_bytes,
+        "deleted": deleted,
+    }
 
 
 def cleanup_image_cache(
@@ -930,10 +1288,14 @@ def get_articles(
             a.reactions_json,
             a.is_read,
             a.read_at,
+            a.duplicate_of_id,
             s.name AS source_name,
-            s.site_url AS source_site_url
+            s.site_url AS source_site_url,
+            orig_src.name AS duplicate_of_source_name
         FROM articles AS a
         JOIN sources AS s ON s.id = a.source_id
+        LEFT JOIN articles AS orig ON orig.id = a.duplicate_of_id
+        LEFT JOIN sources AS orig_src ON orig_src.id = orig.source_id
         ORDER BY a.published_at DESC, a.id DESC
         LIMIT ?
         """,
@@ -968,10 +1330,14 @@ def search_articles(
             a.reactions_json,
             a.is_read,
             a.read_at,
+            a.duplicate_of_id,
             s.name AS source_name,
-            s.site_url AS source_site_url
+            s.site_url AS source_site_url,
+            orig_src.name AS duplicate_of_source_name
         FROM articles AS a
         JOIN sources AS s ON s.id = a.source_id
+        LEFT JOIN articles AS orig ON orig.id = a.duplicate_of_id
+        LEFT JOIN sources AS orig_src ON orig_src.id = orig.source_id
     """
     joins: list[str] = []
     where: list[str] = []
@@ -1040,10 +1406,14 @@ def get_article(conn: sqlite3.Connection, article_id: int) -> dict[str, object] 
             a.comments_fetched_at,
             a.is_read,
             a.read_at,
+            a.duplicate_of_id,
             s.name AS source_name,
-            s.site_url AS source_site_url
+            s.site_url AS source_site_url,
+            orig_src.name AS duplicate_of_source_name
         FROM articles AS a
         JOIN sources AS s ON s.id = a.source_id
+        LEFT JOIN articles AS orig ON orig.id = a.duplicate_of_id
+        LEFT JOIN sources AS orig_src ON orig_src.id = orig.source_id
         WHERE a.id = ?
         """,
         (article_id,),

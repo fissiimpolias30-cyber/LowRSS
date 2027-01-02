@@ -38,7 +38,12 @@ from config import (
     APP_VERSION,
     ARTICLE_REFRESH_TTL_DAYS,
     ARTICLE_RETENTION_DAYS,
+    BACKUP_DIR,
+    BACKUP_KEEP_COUNT,
     BASE_DIR,
+    DEDUP_ENABLED,
+    DEDUP_SIMILARITY_THRESHOLD,
+    DEDUP_WINDOW_HOURS,
     DEFAULT_DB,
     FETCH_LOG_MAX_ENTRIES,
     IMAGE_CACHE_DIR,
@@ -183,10 +188,21 @@ def format_bytes(value: int) -> str:
     return f"{amount / 1024.0:.1f} ТБ"
 
 
+def _resolve_backup_dir(backup_dir: str | Path | None = None) -> Path:
+    if backup_dir is not None:
+        path = Path(backup_dir)
+    else:
+        path = Path(BACKUP_DIR)
+    if not path.is_absolute():
+        path = BASE_DIR / path
+    return path
+
+
 def collect_stats(
     db_path: str | Path,
     image_cache_dir: str | Path,
     last_result: Any = None,
+    backup_dir: str | Path | None = None,
 ) -> dict[str, Any]:
     """Собирает статистику для /stats и /api/stats, не падая без файлов/таблиц."""
     db_file = Path(db_path)
@@ -256,6 +272,29 @@ def collect_stats(
     except OSError:
         pass
 
+    backups_count = 0
+    backups_size_bytes = 0
+    last_backup_name: str | None = None
+    try:
+        backup_path = _resolve_backup_dir(backup_dir)
+        if backup_path.is_dir():
+            backup_files: list[tuple[str, int]] = []
+            for entry in backup_path.glob("news-*.db"):
+                try:
+                    if not entry.is_file():
+                        continue
+                    size = int(entry.stat().st_size)
+                except OSError:
+                    continue
+                backup_files.append((entry.name, size))
+            backup_files.sort(key=lambda item: item[0])
+            backups_count = len(backup_files)
+            backups_size_bytes = sum(size for _name, size in backup_files)
+            if backup_files:
+                last_backup_name = backup_files[-1][0]
+    except OSError:
+        pass
+
     return {
         "version": APP_VERSION,
         "articles_count": articles_count,
@@ -265,6 +304,9 @@ def collect_stats(
         "image_cache_files": image_cache_files,
         "image_cache_size_bytes": image_cache_size_bytes,
         "fetch_log_count": fetch_log_count,
+        "backups_count": backups_count,
+        "backups_size_bytes": backups_size_bytes,
+        "last_backup_name": last_backup_name,
         "last_result": last_result,
         "last_runs": last_runs,
     }
@@ -1413,6 +1455,9 @@ def load_behavior_settings(conn: Any) -> dict[str, Any]:
         polite_pause = 0
 
     fts = _parse_bool_setting(db.get_setting(conn, "fts_enabled", "1"))
+    dedup_enabled = _parse_bool_setting(
+        db.get_setting(conn, "dedup_enabled", str(DEDUP_ENABLED))
+    )
 
     def int_option(key: str, default: int, maximum: int) -> int:
         raw = db.get_setting(conn, key, str(default))
@@ -1424,11 +1469,38 @@ def load_behavior_settings(conn: Any) -> dict[str, Any]:
             return default
         return value
 
+    def dedup_window_option() -> int:
+        value = int_option(
+            "dedup_window_hours", DEDUP_WINDOW_HOURS, 720
+        )
+        if value < 1:
+            return DEDUP_WINDOW_HOURS
+        return value
+
+    def dedup_threshold_option() -> float:
+        raw = db.get_setting(
+            conn,
+            "dedup_similarity_threshold",
+            str(DEDUP_SIMILARITY_THRESHOLD),
+        )
+        try:
+            value = float(str(raw).strip())
+        except (TypeError, ValueError):
+            return float(DEDUP_SIMILARITY_THRESHOLD)
+        if not 0 < value <= 1:
+            return float(DEDUP_SIMILARITY_THRESHOLD)
+        return value
+
     return {
         "auto_refresh_sec": auto_refresh,
         "show_reading_time": bool(show) if show is not None else False,
         "polite_pause_sec": polite_pause,
         "fts_enabled": bool(fts) if fts is not None else True,
+        "dedup_enabled": bool(dedup_enabled)
+        if dedup_enabled is not None
+        else True,
+        "dedup_similarity_threshold": dedup_threshold_option(),
+        "dedup_window_hours": dedup_window_option(),
         "article_retention_days": int_option(
             "article_retention_days", ARTICLE_RETENTION_DAYS, 3650
         ),
@@ -1460,6 +1532,8 @@ def article_to_view(
         "has_images": row["image_urls_json"] not in _IMAGE_JSON_EMPTY,
         "is_read": int(row.get("is_read") or 0),
         "read_at": row.get("read_at"),
+        "duplicate_of_id": row.get("duplicate_of_id"),
+        "duplicate_of_source": row.get("duplicate_of_source_name"),
         "reading_time_min": reading_time_min,
         "text_length": text_length,
     }
@@ -1683,6 +1757,18 @@ def _card_html(
     is_read = bool(int(article.get("is_read") or 0))
     card_class = "news-card" if is_read else "news-card is-unread"
     new_badge = "" if is_read else '\n            <span class="badge-new">Новое</span>'
+    duplicate_of = article.get("duplicate_of_id")
+    duplicate_html = ""
+    if duplicate_of is not None:
+        duplicate_id = int(duplicate_of)
+        duplicate_source = html.escape(
+            str(article.get("duplicate_of_source") or "—"), quote=True
+        )
+        duplicate_html = (
+            '\n          <p class="duplicate-note">Похоже на '
+            f'<a href="/article/{duplicate_id}">#{duplicate_id}</a> '
+            f"({duplicate_source})</p>"
+        )
 
     return f"""      <article class="{card_class}" data-article-id="{int(article['id'])}">
         <div class="news-main">
@@ -1694,7 +1780,7 @@ def _card_html(
             <h2 class="news-title"><a href="/article/{int(article['id'])}">{title}</a></h2>
             <a class="original-link" href="{href}" target="_blank" rel="noopener noreferrer">Оригинал ↗</a>
             {_export_links_html(int(article['id']))}
-          </div>{summary_html}
+          </div>{duplicate_html}{summary_html}
           <div class="news-actions">
             <span class="comments-count">Комментарии: {html.escape(comments_label)}</span>
             <button type="button" class="comments-button" disabled title="Раздел комментариев появится позже">Комментарии</button>
@@ -1791,6 +1877,8 @@ def _articles_signature(articles: list[dict[str, Any]]) -> str:
             bool(article.get("has_images")),
             article.get("reading_time_min"),
             int(article.get("text_length") or 0),
+            article.get("duplicate_of_id"),
+            article.get("duplicate_of_source") or "",
         ]
         for article in articles
     ]
@@ -2229,6 +2317,16 @@ def render_settings(
     fetch_log_max = int(
         behavior.get("fetch_log_max_entries", FETCH_LOG_MAX_ENTRIES) or 0
     )
+    dedup_enabled = bool(behavior.get("dedup_enabled", True))
+    dedup_threshold = float(
+        behavior.get(
+            "dedup_similarity_threshold", DEDUP_SIMILARITY_THRESHOLD
+        )
+    )
+    dedup_window = int(
+        behavior.get("dedup_window_hours", DEDUP_WINDOW_HOURS)
+    )
+    dedup_checked = " checked" if dedup_enabled else ""
     auto_options = [(0, "Выкл"), (60, "1 мин"), (300, "5 мин"), (900, "15 мин")]
     pause_options = [(0, "0 с"), (1, "1 с"), (2, "2 с"), (3, "3 с"), (5, "5 с")]
     auto_select_html = _settings_select_html(auto_options, auto_refresh)
@@ -2298,6 +2396,30 @@ def render_settings(
       </form>
     </section>
 
+    <section class="settings-panel" aria-label="Дедупликация похожих новостей">
+      <h2 class="settings-section-title">Дедупликация похожих новостей</h2>
+      <p class="settings-note">Похожие статьи не удаляются: у более поздней появляется пометка со ссылкой на оригинал.</p>
+      <form id="dedup-settings-form" class="behavior-form">
+        <label class="behavior-check">
+          <input id="setting-dedup-enabled" type="checkbox" name="dedup_enabled"{dedup_checked}> Помечать похожие новости как дубликаты
+        </label>
+        <label class="source-form-field">Порог сходства (0–1)
+          <input id="setting-dedup-threshold" class="source-form-input" type="number" name="dedup_similarity_threshold" min="0.01" max="1" step="0.01" value="{dedup_threshold:.2f}" required>
+        </label>
+        <label class="source-form-field">Окно сравнения, часов
+          <input id="setting-dedup-window-hours" class="source-form-input" type="number" name="dedup_window_hours" min="1" max="720" step="1" value="{dedup_window}" required>
+        </label>
+        <div class="source-form-actions">
+          <button class="refresh-button" type="submit">Сохранить</button>
+          <span id="dedup-settings-status" class="source-limit-status" role="status"></span>
+        </div>
+      </form>
+      <div class="source-form-actions">
+        <button id="run-dedup-btn" class="secondary-button" type="button">Пересчитать дубликаты</button>
+        <span id="dedup-status" class="source-limit-status" role="status"></span>
+      </div>
+    </section>
+
     <section class="settings-panel" aria-label="Данные и очистка">
       <h2 class="settings-section-title">Данные и очистка</h2>
       <p class="settings-note">0 — соответствующая очистка выключена. Статьи удаляются по дате публикации (если её нет — по дате загрузки).</p>
@@ -2322,6 +2444,10 @@ def render_settings(
       <div class="source-form-actions">
         <button id="run-cleanup-btn" class="secondary-button" type="button">Выполнить очистку сейчас</button>
         <span id="cleanup-status" class="source-limit-status" role="status"></span>
+      </div>
+      <div class="source-form-actions">
+        <button id="create-backup-btn" class="secondary-button" type="button">Создать резервную копию БД</button>
+        <span id="backup-status" class="source-limit-status" role="status"></span>
       </div>
     </section>
 
@@ -2409,6 +2535,11 @@ def render_stats(stats: Mapping[str, Any]) -> str:
     image_cache_files = int(stats.get("image_cache_files") or 0)
     image_cache_size_bytes = int(stats.get("image_cache_size_bytes") or 0)
     fetch_log_count = int(stats.get("fetch_log_count") or 0)
+    backups_count = int(stats.get("backups_count") or 0)
+    backups_size_bytes = int(stats.get("backups_size_bytes") or 0)
+    last_backup_name = html.escape(
+        str(stats.get("last_backup_name") or "—"), quote=True
+    )
     version = html.escape(str(stats.get("version") or APP_VERSION), quote=True)
     last_result_html = html.escape(
         describe_last_result(stats.get("last_result"))
@@ -2483,11 +2614,23 @@ def render_stats(stats: Mapping[str, Any]) -> str:
           <p class="stats-card-value">{fetch_log_count}</p>
         </div>
         <div class="stats-card">
+          <p class="stats-card-label">Резервных копий БД</p>
+          <p class="stats-card-value">{backups_count}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Размер резервных копий</p>
+          <p class="stats-card-value" title="{backups_size_bytes} Б">{format_bytes(backups_size_bytes)}</p>
+        </div>
+        <div class="stats-card">
+          <p class="stats-card-label">Последняя резервная копия</p>
+          <p class="stats-card-value stats-card-value-small">{last_backup_name}</p>
+        </div>
+        <div class="stats-card">
           <p class="stats-card-label">Версия</p>
           <p class="stats-card-value">{version}</p>
         </div>
       </div>
-      <p class="settings-note">Данные собраны из локальной базы news.db и кэша изображений.</p>
+      <p class="settings-note">Данные собраны из локальной базы news.db, кэша изображений и папки backups.</p>
     </section>
 
     <section class="stats-panel" aria-label="Последний запуск">
@@ -2865,8 +3008,10 @@ class NewsHTTPServer(ThreadingHTTPServer):
         articles: ArticleService | None = None,
         images: ImageService | None = None,
         logger: ServerLogger | None = None,
+        backup_dir: str | Path | None = None,
     ) -> None:
         self.db_path = Path(db_path)
+        self.backup_dir = _resolve_backup_dir(backup_dir)
         self.quiet = quiet
         self.logger = logger or ServerLogger()
         self.refresh = manager or RefreshManager(
@@ -3055,6 +3200,47 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             updates["fts_enabled"] = "1" if parsed else "0"
+        if "dedup_enabled" in payload:
+            parsed = _parse_bool_setting(payload["dedup_enabled"])
+            if parsed is None:
+                self._send_json(
+                    400,
+                    {
+                        "error": "dedup_enabled должен быть bool или \"0\"/\"1\""
+                    },
+                )
+                return
+            updates["dedup_enabled"] = "1" if parsed else "0"
+        if "dedup_window_hours" in payload:
+            value = payload["dedup_window_hours"]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, int)
+                or not 1 <= value <= 720
+            ):
+                self._send_json(
+                    400,
+                    {
+                        "error": "dedup_window_hours должен быть целым числом от 1 до 720"
+                    },
+                )
+                return
+            updates["dedup_window_hours"] = str(value)
+        if "dedup_similarity_threshold" in payload:
+            value = payload["dedup_similarity_threshold"]
+            if (
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not 0 < float(value) <= 1
+            ):
+                self._send_json(
+                    400,
+                    {
+                        "error": "dedup_similarity_threshold должен быть числом от 0 до 1"
+                    },
+                )
+                return
+            updates["dedup_similarity_threshold"] = str(float(value))
         int_settings = (
             ("article_retention_days", 3650),
             ("image_cache_ttl_days", 3650),
@@ -3479,6 +3665,7 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 self.server.db_path,
                 self.server.images.cache_dir,
                 status.get("last_result"),
+                backup_dir=self.server.backup_dir,
             )
             body = render_stats(stats).encode("utf-8")
             self._send_bytes(200, body, "text/html; charset=utf-8")
@@ -3495,6 +3682,7 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
                 self.server.db_path,
                 self.server.images.cache_dir,
                 status.get("last_result"),
+                backup_dir=self.server.backup_dir,
             )
             self._send_json(200, stats)
             return
@@ -3849,6 +4037,44 @@ class NewsRequestHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if parsed.path == "/api/maintenance/backup":
+            try:
+                summary = db.backup_database(
+                    self.server.backup_dir,
+                    BACKUP_KEEP_COUNT,
+                    db_path=self.server.db_path,
+                )
+            except (sqlite3.Error, OSError) as exc:
+                self._send_json(
+                    500,
+                    {"ok": False, "error": f"не удалось создать резервную копию: {exc}"},
+                )
+                return
+            message = (
+                "[BACKUP] создан файл "
+                f"{summary['filename']} ({summary['size_bytes']} Б), "
+                f"удалено старых: {summary['deleted']}"
+            )
+            if self.server.logger is not None:
+                self.server.logger.event(message)
+            self._send_json(200, {"ok": True, **summary})
+            return
+
+        if parsed.path == "/api/maintenance/dedup":
+            conn = db.connect(self.server.db_path)
+            try:
+                summary = db.recompute_duplicates(conn)
+            finally:
+                conn.close()
+            message = (
+                "[DEDUP] проверено статей: "
+                f"{summary['checked']}, обновлено: {summary['updated']}"
+            )
+            if self.server.logger is not None:
+                self.server.logger.event(message)
+            self._send_json(200, {"ok": True, **summary})
+            return
+
         if parsed.path == "/api/maintenance/cleanup":
             conn = db.connect(self.server.db_path)
             try:
@@ -3909,6 +4135,7 @@ def create_server(
     image_timeout: float | None = None,
     image_fetcher: Callable[..., Any] | None = None,
     logger: ServerLogger | None = None,
+    backup_dir: str | Path | None = None,
 ) -> NewsHTTPServer:
     path = Path(db_path)
     conn = db.connect(path)
@@ -3941,6 +4168,7 @@ def create_server(
         articles=articles,
         images=images,
         logger=server_logger,
+        backup_dir=backup_dir,
     )
 
 

@@ -21,3 +21,6 @@ image_cache/
 images_cache/
 .cache/
 cache/
+
+# Резервные копии БД
+backups/
